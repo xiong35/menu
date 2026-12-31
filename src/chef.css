@@ -2,12 +2,30 @@
   padding-bottom: 16px;
 }
 @media (max-width: 1099px) {
-  .admin-shell:has(.restaurant.chef) .admin-footer {
+  .admin-shell:has(.restaurant.chef.open) .admin-footer {
     padding-bottom: calc(80px + env(safe-area-inset-bottom));
   }
-  [data-skin='pop'] .admin-shell:has(.restaurant.chef .catalog) .admin-footer {
+  [data-skin='pop'] .admin-shell:has(.restaurant.chef.open .catalog) .admin-footer {
     padding-bottom: calc(120px + env(safe-area-inset-bottom));
   }
+}
+.diner-orders {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.diner-orders li {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.diner-orders bdi {
+  font-weight: 600;
+}
+.diner-orders .line small {
+  flex: none;
 }
 .admin .manage-categories {
   margin: -9px 0 0;

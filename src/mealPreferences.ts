@@ -1,5 +1,27 @@
 import type { Dish, Item, Party, Preparation, Serving } from './shared'
 
+// Presence and saved orders have different lifetimes. Never match by nickname.
+export function dinerRows(party: Party, people: Party['participants']) {
+  const orders = new Map(party.orders.map((order) => [order.id, order]))
+  const active = people.map((person) => {
+    const order = person.order_id ? orders.get(person.order_id) : undefined
+    if (order) orders.delete(order.id)
+    return {
+      key: 'guest-' + person.id,
+      name: person.alias,
+      status: !party.opened ? '已截止' : person.ready ? '已点好' : '点菜中',
+      order,
+    }
+  })
+  const saved = Array.from(orders.values(), (order) => ({
+    key: 'order-' + order.id,
+    name: order.name || '匿名客人',
+    status: party.opened ? '保留点单' : '已截止',
+    order,
+  }))
+  return [...active, ...saved]
+}
+
 type Selection = NonNullable<Item['selections']>[number]
 type Request = {
   id: number

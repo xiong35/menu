@@ -40,7 +40,7 @@ import { inSmallUnits, smallUnit } from './units'
 import { QuotesPanel } from './Quotes'
 import { Categories } from './DishBrowser'
 import { mealInfo } from './mealPreferences'
-import { ChefMenu, choices, FinalDishes, MealNotes } from './ChefMenu'
+import { ChefMenu, choices, FinalDishes, MealNotes, MenuPreview } from './ChefMenu'
 
 type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 const sections = ['饭局', '菜品', '分类', '采购', '食材', '语录', '更多']
@@ -136,6 +136,7 @@ function Kitchen({ say }: { say: Message }) {
     [pending, setPending] = useState('')
   const busy = !!pending
   const [stale, setStale] = useState(false)
+  const [previewId, setPreviewId] = useState<number>()
   const [edit, setEdit] = useState<Dish>(),
     [party, setParty] = useState<Meal>()
   const [category, setCat] = useState({ id: 0, name: '' }),
@@ -200,6 +201,7 @@ function Kitchen({ say }: { say: Message }) {
   }
   const m = dash && (dash.meals.find((m) => m.id === active) || preferredMeal(dash.meals))
   const updates = useTableFeed(tab === 0 && m ? m.token : '', () => {}, () => {
+    setPreviewId(undefined)
     setPlan(false)
     setParty(undefined)
     void reloadAfterSave()
@@ -391,6 +393,21 @@ function Kitchen({ say }: { say: Message }) {
       setPending('')
     }
   }
+  if (m && previewId === m.id)
+    return (
+      <MenuPreview
+        party={m}
+        people={people}
+        dash={dash}
+        error={error}
+        refreshing={pending === 'refresh'}
+        refresh={() => refresh()}
+        close={() => {
+          setPreviewId(undefined)
+          window.scrollTo(0, 0)
+        }}
+      />
+    )
   if (plan && m)
     return (
       <ChefMenu
@@ -567,9 +584,16 @@ function Kitchen({ say }: { say: Message }) {
                   <Link2 />
                   {m.opened ? '复制邀请链接' : '复制菜单链接'}
                 </button>
-                <a href={invite} className="soft">
+                <button
+                  className="soft"
+                  disabled={busy}
+                  onClick={() => {
+                    setPreviewId(m.id)
+                    window.scrollTo(0, 0)
+                  }}
+                >
                   查看菜单
-                </a>
+                </button>
                 <button
                   className="soft"
                   disabled={busy}

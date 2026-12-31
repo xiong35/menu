@@ -28,6 +28,7 @@ import {
 } from './shared'
 import {
   allergyWords,
+  dinerRows,
   mealInfo,
   conflictLabel,
   suggestSplit,
@@ -170,6 +171,105 @@ function Preferences({ info, id }: { info: MealInfo; id: number }) {
             : '默认口味'}
         </p>
       ))}
+    </>
+  )
+}
+
+// This view consumes the kitchen's authenticated snapshot and existing feed.
+// It never mounts a guest session or initializes the editable serving plan.
+export function MenuPreview({
+  party, people, dash, close, refresh, refreshing, error,
+}: {
+  party: Party
+  people: Party['participants']
+  dash: Dashboard
+  close: () => void
+  refresh: () => void
+  refreshing: boolean
+  error: string
+}) {
+  const filters = useDishFilters()
+  const [detail, setDetail] = useState<Dish>()
+  const rows = dinerRows(party, people)
+  const info = mealInfo(party, dash.dishes)
+  const counts = choices(party)
+  return (
+    <>
+      <header className="top">
+        <div className="wrap line">
+          <div className="brand">
+            <ThemeAvatar />
+            厨房 · 菜单预览
+          </div>
+          <button className="manage-link" onClick={close}>
+            <ArrowLeft size={16} /> 回厨房
+          </button>
+        </div>
+      </header>
+      <div className="wrap restaurant chef">
+        <main className="guest">
+          <section className="panel chef-summary">
+            <div className="line">
+              <h2>{party.title}</h2>
+              <button className="link" disabled={refreshing} onClick={refresh}>
+                {refreshing ? <Progress>刷新中</Progress> : '刷新记录'}
+              </button>
+            </div>
+            <small>
+              {party.opened
+                ? `${people.length} 人在桌 · ${people.filter(p => p.ready).length} 人点好`
+                : '已截止'}
+              {' · '}{counts.length} 道菜
+            </small>
+            {error && <p role="alert">{error}</p>}
+            <ul className="diner-orders" aria-label="点菜进度">
+              {rows.map(({ key, name, status, order }) => (
+                <li key={key}>
+                  <div className="line">
+                    <bdi>{name}</bdi>
+                    <small>{status}</small>
+                  </div>
+                  {order ? (
+                    <>
+                      {order.items.map(item => (
+                        <div key={item.id}>
+                          {item.name}{' '}<small>{item.choices.join(' · ')}</small>
+                        </div>
+                      ))}
+                      {order.note && <div>留言 · {order.note}</div>}
+                    </>
+                  ) : <small>还没选菜</small>}
+                </li>
+              ))}
+            </ul>
+            {!rows.length && <div className="muted">暂无点菜记录</div>}
+          </section>
+          <DishBrowser
+            chef
+            filters={filters}
+            categories={dash.categories}
+            dishes={dash.dishes.filter(d => d.active)}
+            counts={counts}
+            setCurrent={setDetail}
+            selection={() => undefined}
+            renderAction={() => null}
+            description={d =>
+              info.byDish.get(d.id)?.requests.map(r => r.who).join('、') ?? ''
+            }
+          />
+        </main>
+      </div>
+      {detail && (
+        <Sheet title={detail.name} close={() => setDetail(undefined)}>
+          <div className="body">
+            {detail.intro && <p>{detail.intro}</p>}
+            <p className="muted">{detail.ingredients.map(i => i.name).join(' · ')}</p>
+            {info.byDish.has(detail.id)
+              ? <Preferences info={info} id={detail.id} />
+              : <p>还没有人点这道菜</p>}
+          </div>
+        </Sheet>
+      )}
     </>
   )
 }

@@ -1,6 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mealInfo, suggestSplit, portions } from '../src/mealPreferences.ts'
+import { dinerRows, mealInfo, suggestSplit, portions } from '../src/mealPreferences.ts'
+
+test('chef preview joins diners by order ID and keeps saved orders separate from presence', () => {
+  const party = { opened: true, orders: [order(1, []), order(2, ['少盐'])] }
+  const people = [
+    { id: 3, alias: '小雨', ready: 1, order_id: 2 },
+    { id: 4, alias: '小熊', ready: 0, order_id: null },
+  ]
+  const rows = dinerRows(party, people)
+  assert.deepEqual(rows.map(r => [r.name, r.status, r.order?.id]), [
+    ['小雨', '已点好', 2],
+    ['小熊', '点菜中', undefined],
+    ['小雨', '保留点单', 1],
+  ])
+  assert.ok(dinerRows({ ...party, opened: false }, people).every(r => r.status === '已截止'))
+})
 
 const dish = {
   id: 1,
