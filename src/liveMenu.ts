@@ -65,3 +65,8 @@ export function dishReview(meal: Party, id: number) {
     guests: JSON.stringify(requests),
   }
 }
+
+export function purchaseChange(item: Ingredient) {
+  const { name, unit, amount, done, bought } = item
+  return { name, unit, amount, done: !done, expected: bought ?? (done ? amount : 0) }
+}

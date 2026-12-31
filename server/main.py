@@ -1029,6 +1029,8 @@ class Purchase(Model):
     unit: str = Field(max_length=10)
     amount: Optional[float] = Field(None, gt=0)
     done: bool
+    # 0 means not bought, null means bought with an unspecified amount.
+    expected: Optional[float] = Field(ge=0)
 
 
 @manage.post("/purchases/{ident}")
@@ -1037,10 +1039,17 @@ def purchase(ident: int, item: Purchase):
     # never redirect a click to another ingredient or inflate the purchase.
     with db(True) as c:
         rows = json.loads(by_id(c, "meals", ident)["shopping"])
-        keep = [r for r in rows if (r["name"], r["unit"], r["amount"] is None)
-                != (item.name, item.unit, item.amount is None)]
+        keep = []
+        bought = 0
+        for row in rows:
+            if (row["name"], row["unit"], row["amount"] is None) == (
+                    item.name, item.unit, item.amount is None):
+                bought = row.get("bought", row["amount"] if row["done"] else 0)
+            else:
+                keep.append(row)
+        check(item.expected == bought, "该食材的已购数量有变，请核对后再操作", 409)
         if item.done:
-            keep.append(item.model_dump())
+            keep.append(item.model_dump(exclude={"expected"}))
         c.execute("UPDATE meals SET shopping=? WHERE id=?", (json.dumps(keep), ident))
     return {"ok": True}
 

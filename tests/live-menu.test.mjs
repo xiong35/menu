@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { currentMenu, shoppingFor, dishReview } from '../src/liveMenu.ts'
+import { currentMenu, shoppingFor, dishReview, purchaseChange } from '../src/liveMenu.ts'
 
 test('重复点菜按一道算，顾客取消不影响大厨加菜或调整，暂不做直到恢复自动', () => {
   const order = { items: [{id:1}, {id:2}, {id:3}] }
@@ -48,4 +48,12 @@ test('编辑只核对当前菜的决定、点单和全桌留言，忽略无关�
   const saved = dishReview(meal, 1)
   meal.plan[1].servings = 1
   assert.notEqual(dishReview(meal, 1).decision, saved.decision)
+})
+
+test('采购核对实际已买量，区分未买、适量、补买和多买', () => {
+  const item = {name: '排骨', unit: '克', amount: 500}
+  assert.deepEqual(purchaseChange(item), {...item, done: true, expected: 0})
+  assert.equal(purchaseChange({...item, amount:null, done:true}).expected, null)
+  assert.equal(purchaseChange({...item, bought:300}).expected, 300)
+  assert.equal(purchaseChange({...item, bought:900, done:true}).expected, 900)
 })

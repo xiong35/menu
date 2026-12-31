@@ -3,7 +3,7 @@ import { ArrowLeftRight, RefreshCw, Link2, Pencil, Plus, Trash } from 'lucide-re
 import { copy, partySize, Sheet, when, type Dashboard, type Message, type Party } from './shared'
 import { choices, ChefMenu, MealNotes } from './ChefMenu'
 import { currentMeal, mealInfo } from './mealPreferences'
-import { currentMenu, shoppingFor } from './liveMenu'
+import { currentMenu, shoppingFor, purchaseChange } from './liveMenu'
 import { ShoppingList } from './ShoppingList'
 import { MealOrders } from './MealOrders'
 import { Progress } from './Feedback'
@@ -193,7 +193,7 @@ export function MealWorkspace({
             </div>
             {items.length ? (
               <ShoppingList items={items} busy={busy} pendingOnly={pendingOnly} filter={filter}
-                toggle={index => act('purchases/' + m.id, { ...items[index], done: !items[index].done })}
+                toggle={index => act('purchases/' + m.id, purchaseChange(items[index]))}
                 copyList={text => copy(text, say)} />
             ) : <p className="muted">{menu.length ? '这些菜还没有填写食材。' : '有菜品后会自动汇总食材。'}</p>}
             {!!extra.length && <section className="meal-notes">

@@ -526,13 +526,31 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(meal()["excluded"], [])
         self.assertTrue(self.c.post("/api/admin/meals/1", json=dict(meal(), opened=False)).is_success)
         stock = dict(name="排骨", amount=500, unit="克", done=True)
-        self.assertTrue(self.c.post("/api/admin/purchases/1", json=stock).is_success)
+        self.assertTrue(self.c.post("/api/admin/purchases/1", json=dict(stock, expected=0)).is_success)
         self.assertTrue(adjust(1, "auto").is_success)
         self.assertTrue(adjust(3, "set").is_success)
         self.assertFalse(meal()["opened"])
         self.assertEqual(meal()["shopping"], [stock])
         self.assertEqual([row["id"] for row in meal()["plan"]], [3])
         self.assertEqual(len(meal()["orders"]), 3)
+
+    def test_concurrent_purchases_compare_only_the_same_ingredient(self):
+        self.login()
+        path = "/api/admin/purchases/1"
+        def buy(amount, expected, done=True, name="排骨"):
+            return self.c.post(path, json=dict(name=name, amount=amount, unit="克",
+                                               done=done, expected=expected)).status_code
+        self.assertEqual(buy(1000, 0), 200)
+        self.assertEqual(buy(500, 0), 409)
+        self.assertEqual(buy(200, 0, name="土豆"), 200)
+        self.assertEqual(buy(None, 0), 200)
+        self.assertEqual(buy(None, 0), 409)
+        self.assertEqual(buy(None, None, False), 200)
+        self.assertEqual(buy(1500, 1000), 200)
+        self.assertEqual(buy(1000, 1000, False), 409)
+        self.assertEqual({r["name"]: r["amount"] for r in self.data()["meals"][0]["shopping"]},
+                         {"排骨": 1500, "土豆": 200})
+        self.assertEqual(buy(500, 1500, False), 200)
 
     def test_old_plan_migration_preserves_omissions_and_allows_new_dishes(self):
         self.login()
