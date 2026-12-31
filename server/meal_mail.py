@@ -21,21 +21,6 @@ def migrate(c):
             schedule(c, row["meal"], True, has_items=False)
 
 
-def selection_changed(old, items, previous, note):
-    """Compare only the editing guest's already decoded choices, ignoring order and nickname."""
-    if len(old) != len(items):
-        return True
-    if not items:
-        return False
-    if not previous or previous["note"] != note:
-        return True
-    for item in items:
-        before = old.get(item["id"])
-        if not before or before["name"] != item["name"] or before["choices"] != item["choices"]:
-            return True
-    return False
-
-
 def fingerprint(rows):
     # Ignore readiness, nicknames, dish ordering and kitchen-only recipe changes.
     content = [(r["id"], r["note"], sorted(r["items"])) for r in rows]

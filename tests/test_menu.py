@@ -609,13 +609,13 @@ class MenuTest(unittest.TestCase):
         with patch.object(main.meal_mail, "fingerprint") as digest, \
                 patch.object(main.meal_mail, "pending") as pending, \
                 patch.object(main.meal_mail, "joined") as joined, \
-                patch.object(main.meal_mail, "selection_changed") as changed:
+                patch.object(main.meal_mail, "schedule") as schedule:
             self.join_diner("a")
             self.pick_dishes("a", 0, [{"id": 1}], True)
             self.order().raise_for_status()
             self.c.post("/api/orders", json={"proof": "b"*64, "items": [{"id": 2}]}).raise_for_status()
             main.mail_tick()
-            for operation in (digest, pending, joined, changed):
+            for operation in (digest, pending, joined, schedule):
                 operation.assert_not_called()
         with main.db() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 0)
@@ -829,7 +829,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(retry, dict(first, duplicate=True))
         self.assertTrue(self.c.post(url, json=dict(m, starts="2030-01-01T18:00", guests=6)).is_success)
         self.assertEqual(self.data()["meals"][1]["guests"], 6)
-        self.assertEqual(self.c.post("/api/admin/meals/0", json=m).status_code, 400)
+        self.assertTrue(self.c.post("/api/admin/meals/0", json=m).is_success)
 
     @patch.object(main, "MAIL", True)
     def test_invitation_retry_after_closing_is_scoped_to_one_meal(self):

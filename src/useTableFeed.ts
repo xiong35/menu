@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiBase } from './endpoints'
-import { api, type GuestData } from './shared'
+import { api, ApiError, type GuestData } from './shared'
 
 export type Table = {
   revision: number
@@ -29,24 +29,34 @@ export type Table = {
 export function useTableFeed(
   token: string,
   onChange: (event: Table | { roach: string; actor: number }) => void,
+  onRemoved: () => void,
 ) {
+  const removed = useRef(onRemoved)
+  removed.current = onRemoved
   const notify = useRef(onChange)
   notify.current = onChange
   const [latest, setLatest] = useState<{ token: string; table: Table }>()
   useEffect(() => {
     if (!token) return
+    let gone = false
     let revision = -1
     let stop = () => {}
     const path = 'tables/' + encodeURIComponent(token)
     function connect() {
       stop()
-      if (document.hidden) return
+      if (gone || document.hidden) return
       let active = true
       let polling = false
       let stream: EventSource | undefined
       let interval = 0
       let timer = 0
       let retry = 0
+      function unavailable() {
+        if (!active) return
+        gone = true
+        stop()
+        removed.current()
+      }
       function receive(table: Table) {
         if (!active || table.revision <= revision) return
         if (revision >= 0) notify.current(table)
@@ -58,8 +68,8 @@ export function useTableFeed(
         polling = true
         try {
           receive(await api<Table>(path))
-        } catch {
-          /* retry on the next tick */
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) unavailable()
         } finally {
           polling = false
         }
@@ -75,6 +85,7 @@ export function useTableFeed(
           withCredentials: true,
         })
         timer = window.setTimeout(fallback, 4500)
+        stream.addEventListener('removed', unavailable)
         stream.addEventListener('roach', ({ data }) => {
           if (!active) return
           const { actor, alias } = JSON.parse(data)

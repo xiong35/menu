@@ -65,6 +65,52 @@ export default function Admin({ say }: { say: Message }) {
   )
 }
 
+function preferredMeal(meals: Party[]) {
+  return meals.find((m) => m.opened && m.orders.length)
+    ?? meals.find((m) => m.opened) ?? meals[0]
+}
+
+function MealPicker({ meals, current, choose, busy }: {
+  meals: Party[]
+  current: Party
+  choose: (id: number) => void
+  busy: boolean
+}) {
+  const [visible, show] = useState(false)
+  const groups = [
+    { name: '点菜中', rows: meals.filter((m) => m.opened && m.orders.length) },
+    { name: '空桌', rows: meals.filter((m) => m.opened && !m.orders.length) },
+    { name: '历史饭局', rows: meals.filter((m) => !m.opened) },
+  ]
+  return (
+    <>
+      <button className="soft grow meal-switch" aria-label="选择饭局"
+        disabled={busy} onClick={() => show(true)}>
+        <span>#{current.id} · {current.title} · {current.orders.length} 单</span>
+        <ChevronRight />
+      </button>
+      {visible && (
+        <Sheet title="选择饭局" close={() => show(false)}>
+          <div className="body meal-groups">
+            {groups.map(({ name, rows }, index) => (
+              <details key={name} open={index === 0 && rows.length > 0}>
+                <summary>{name}（{rows.length}）</summary>
+                {rows.map((row) => (
+                  <button key={row.id} className="line wide" aria-pressed={row.id === current.id}
+                    onClick={() => { choose(row.id); show(false) }}>
+                    <span>#{row.id} · {row.title}</span>
+                    <small>{row.starts && row.starts.slice(0, 10) + ' · '}{row.orders.length} 单</small>
+                  </button>
+                ))}
+              </details>
+            ))}
+          </div>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
 function Kitchen({ say }: { say: Message }) {
   const [pendingOnly, filterShopping] = useState(false)
   const [dishCategory, chooseCategory] = useState(0)
@@ -90,7 +136,7 @@ function Kitchen({ say }: { say: Message }) {
     for (const item of d.ingredients) item.unit = smallUnit(item.unit)
     setStale(false)
     setDash(d)
-    if (d.meals.length) select((id) => id || d.meals[0].id)
+    select((id) => d.meals.some((x) => x.id === id) ? id : preferredMeal(d.meals)?.id ?? 0)
     return d
   }
   // Only show the password form after an explicit signed-out response.
@@ -140,8 +186,18 @@ function Kitchen({ say }: { say: Message }) {
       setPending('')
     }
   }
-  const m = dash?.meals.find((m) => m.id === active) || dash?.meals[0]
-  const updates = useTableFeed(tab === 0 && m ? m.token : '', () => {})
+  const m = dash && (dash.meals.find((m) => m.id === active) || preferredMeal(dash.meals))
+  const updates = useTableFeed(tab === 0 && m ? m.token : '', () => {}, () => {
+    setPlan(false)
+    setParty(undefined)
+    void reloadAfterSave()
+  })
+  useEffect(() => {
+    if (!m?.expiresAt || busy || plan || party) return
+    const wait = m.expiresAt * 1000 - Date.now()
+    const id = window.setTimeout(() => void reloadAfterSave(), Math.max(2000, Math.min(wait + 500, 2147483647)))
+    return () => clearTimeout(id)
+  }, [m, busy, plan, party])
   const needsReview = !!(m && updates && updates.revision > m.revision)
   useEffect(() => {
     // Never replace the version being reviewed in the chef editor.
@@ -415,22 +471,10 @@ function Kitchen({ say }: { say: Message }) {
         {(tab === 0 || tab === 3) && (
           <>
             <div className="line meal-select">
-              <select
-                aria-label="选择饭局"
-                disabled={busy}
-                value={m?.id || 0}
-                onChange={(e) => {
-                  select(Number(e.target.value))
-                  filterShopping(false)
-                }}
-              >
-                {dash.meals.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    #{x.id} · {x.title} · {x.orders.length} 单
-                    {x.starts && ' · ' + x.starts.slice(0, 10)}
-                  </option>
-                ))}
-              </select>
+              {m && (
+                <MealPicker meals={dash.meals} current={m} busy={busy}
+                  choose={(id) => { select(id); filterShopping(false) }} />
+              )}
               {(tab === 0 || !m) && (
                 <button
                   className={m ? 'soft' : 'primary'}
@@ -440,7 +484,7 @@ function Kitchen({ say }: { say: Message }) {
                       id: 0,
                       token: '',
                       title: '',
-                      guests: 4,
+                      guests: 0,
                       starts: '',
                       opened: true,
                     })
@@ -463,6 +507,20 @@ function Kitchen({ say }: { say: Message }) {
             <div className="panel meal-card">
               <div className="line">
                 <h2>{m.title}</h2>
+                <span className="spacer" />
+                <button
+                  className="icon"
+                  aria-label="删除饭局"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!confirm(`删除饭局「${m.title}」？邀请链接将失效，删除后无法恢复。`)) return
+                    if ((m.created_by === 'legacy' || m.last_activity_at != null || m.orders.length || m.plan.length)
+                      && !confirm('点菜记录、留言、最终菜单和采购清单都将删除。确认永久删除？')) return
+                    void act(`meals/${m.id}?revision=${m.revision}`, undefined, true)
+                  }}
+                >
+                  <Trash />
+                </button>
                 <button
                   className="link"
                   disabled={busy}
@@ -476,6 +534,16 @@ function Kitchen({ say }: { say: Message }) {
                 {when(m.starts)} · {partySize(m.guests)} ·{' '}
                 {m.opened ? '点菜中' : '已截止'}
               </p>
+              {m.opened && m.expiresAt && (
+                <p className="muted">
+                  {new Date(m.expiresAt * 1000).toLocaleString('zh-CN', {
+                    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+                    timeZone: 'Asia/Shanghai',
+                  })}
+                  {!m.starts && !m.last_activity_at && m.created_by !== 'legacy'
+                    ? ' 后清理空桌' : ' 自动截止'}
+                </p>
+              )}
               <div className="chips">
                 <button
                   className={m.orders.length || !m.opened ? 'soft' : 'primary'}
@@ -875,7 +943,7 @@ function Kitchen({ say }: { say: Message }) {
             dirty={
               party.id
                 ? party !== m
-                : !!(party.title || party.starts || party.guests !== 4)
+                : !!(party.title || party.starts || party.guests !== 0)
             }
           >
             <form
@@ -898,9 +966,8 @@ function Kitchen({ say }: { say: Message }) {
                   />
                 </label>
                 <label>
-                  吃饭时间{party.id && !m?.starts ? '（可稍后填）' : ''}
+                  吃饭时间（选填）
                   <input
-                    required={!party.id || !!m?.starts}
                     type="datetime-local"
                     value={party.starts}
                     onChange={(e) =>
@@ -909,12 +976,11 @@ function Kitchen({ say }: { say: Message }) {
                   />
                 </label>
                 <label>
-                  聚餐人数{party.id && !m?.guests ? '（可稍后填）' : ''}
+                  聚餐人数（选填）
                   <input
                     type="number"
                     min={1}
                     max={30}
-                    required={!party.id || !!m?.guests}
                     value={party.guests || ''}
                     onChange={(e) =>
                       setParty({ ...party, guests: Number(e.target.value) })

@@ -45,6 +45,7 @@ export function useCollaboration(
   const path = 'tables/' + encodeURIComponent(token)
   const draftKey = key(token) + ':draft'
   const [mine, setMine] = useState<Mine>()
+  const [removed, setRemoved] = useState(false)
   const [pending, setPending] = useState<Pending>()
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
@@ -60,24 +61,28 @@ export function useCollaboration(
   useEffect(() => {
     if (muted || !active) announce(null)
   }, [muted, active, announce])
-  const table = useTableFeed(active ? token : '', (summary) => {
-    if ('roach' in summary) {
-      if (!muted && latest.current && summary.actor !== latest.current.id)
-        announce(summary)
-      return
-    }
-    const event = summary.activity
-    if (event?.actor && event.actor === latest.current?.id) {
-      if (
-        (event.version || 0) > latest.current.version &&
-        !sending.current &&
-        !draft.current
-      ) {
-        setConflict(true)
-        setError('另一页面已修改你的点菜单')
+  const table = useTableFeed(
+    active ? token : '',
+    (summary) => {
+      if ('roach' in summary) {
+        if (!muted && latest.current && summary.actor !== latest.current.id)
+          announce(summary)
+        return
       }
-    } else if (!muted && (latest.current || !event?.actor)) announce(summary)
-  })
+      const event = summary.activity
+      if (event?.actor && event.actor === latest.current?.id) {
+        if (
+          (event.version || 0) > latest.current.version &&
+          !sending.current &&
+          !draft.current
+        ) {
+          setConflict(true)
+          setError('另一页面已修改你的点菜单')
+        }
+      } else if (!muted && (latest.current || !event?.actor)) announce(summary)
+    },
+    () => setRemoved(true),
+  )
   const opened = table?.meal.opened
   async function stomp() {
     if (!dishes) return
@@ -268,6 +273,7 @@ export function useCollaboration(
     else void join()
   }
   return {
+    removed,
     table,
     mine,
     selection: pending || mine,

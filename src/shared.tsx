@@ -47,6 +47,7 @@ export type Meal = {
   guests: number
   token: string
   opened: boolean
+  expiresAt?: number | null
 }
 export type Catalog = {
   categories: { id: number; name: string }[]
@@ -82,6 +83,8 @@ export type Preparation = {
 export type Party = Meal & {
   mailStatus: 'off' | 'queued' | 'failed' | 'sent' | null
   revision: number
+  created_by: 'legacy' | 'guest' | 'chef'
+  last_activity_at: number | null
   participants: { alias: string; ready: number; order_id: number | null }[]
   orders: Receipt[]
   shopping: Ingredient[]

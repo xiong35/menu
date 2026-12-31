@@ -27,11 +27,15 @@ def migrate(c):
     c.execute("CREATE INDEX IF NOT EXISTS orders_by_meal ON orders(meal,id)")
 
 
-def change(c, request, meal, kind, **details):
+def record_change(c, meal, kind, **details):
     # The transaction that changes the order also advances the kitchen's review version.
     c.execute("""INSERT INTO table_state VALUES(?,1,?)
         ON CONFLICT(meal) DO UPDATE SET revision=revision+1,activity=excluded.activity""",
         (meal, json.dumps(dict(kind=kind, **details))))
+
+
+def change(c, request, meal, kind, **details):
+    record_change(c, meal, kind, **details)
     request.state.changed_room = meal
 
 
@@ -61,7 +65,22 @@ def summary(c, m):
     return dict(revision=revision, activity=activity, total=total, participants=total+waiting,
                 ready=ready, counts=sorted(counts.values(), key=lambda d: -d["count"]),
                 meal=dict(title=m["title"], starts=m["starts"], guests=m["guests"],
-                          opened=bool(m["opened"])))
+                          opened=bool(m["opened"]), expiresAt=m["expiresAt"]))
+
+
+def selection_changed(old, items, previous, note):
+    """Compare only the editing guest's already decoded choices, ignoring order and nickname."""
+    if len(old) != len(items):
+        return True
+    if not items:
+        return False
+    if not previous or previous["note"] != note:
+        return True
+    for item in items:
+        before = old.get(item["id"])
+        if not before or before["name"] != item["name"] or before["choices"] != item["choices"]:
+            return True
+    return False
 
 
 def editor_row(c, meal, key):
@@ -169,7 +188,13 @@ class Streams:
                         return
                     while notices:
                         yield notices.popleft()
-                    data = await run_in_threadpool(read)
+                    try:
+                        data = await run_in_threadpool(read)
+                    except HTTPException as exc:
+                        if exc.status_code != 404:
+                            raise
+                        yield "event: removed\ndata: {}\n\n"
+                        return
                     if data["revision"] != last:
                         last = data["revision"]
                         yield f"id: {last}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"

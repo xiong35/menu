@@ -1,5 +1,6 @@
 """Panda Grand Hotel Menu. Run one worker per data directory."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -24,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import guest_payload, meal_mail, pantry, quotes, storage, tables
+from . import guest_payload, lifecycle, meal_mail, pantry, quotes, storage, tables
 from .bundle import download_archive
 from .operations import Operations, local_control
 from .paths import ROOT
@@ -111,6 +112,11 @@ def init():
                 c.execute("BEGIN IMMEDIATE")
             meal_mail.migrate(c)
             c.execute("PRAGMA user_version=6")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 6:
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            lifecycle.migrate(c)
+            c.execute("PRAGMA user_version=7")
 
 
 def deliver(row):
@@ -155,9 +161,41 @@ def worker(stop):
             continue
 
 
+def cleanup_meals():
+    changed = []
+    with db(True) as c:
+        stamp = lifecycle.now()
+        rows = c.execute("""SELECT id,starts,created_by,created_at,last_activity_at
+                            FROM meals WHERE opened=1""").fetchall()
+        for m in rows:
+            end = lifecycle.deadline(m)
+            if end is None or end > stamp:
+                continue
+            meal = m["id"]
+            if lifecycle.disposable(c, m):
+                lifecycle.remove(c, meal)
+            else:
+                c.execute("UPDATE meals SET opened=0 WHERE id=?", (meal,))
+                tables.record_change(c, meal, "closed")
+            changed.append(meal)
+    return changed
+
+
+async def hourly_cleanup():
+    while True:
+        await asyncio.sleep(lifecycle.HOUR)
+        try:
+            for meal in await asyncio.to_thread(cleanup_meals):
+                streams.wake(meal)
+        except sqlite3.Error:
+            # Deadlines are still enforced on reads and writes. Retry on the next sweep.
+            continue
+
+
 @asynccontextmanager
 async def lifespan(_):
     init()
+    cleanup_meals()
     stop = threading.Event()
     ops = Operations(DATA, business_data, ORIGIN)
     app.state.ops = ops
@@ -170,10 +208,13 @@ async def lifespan(_):
             threading.Thread(target=worker, args=(stop,), daemon=True).start()
         if ops.store:
             threading.Thread(target=ops.scheduler, args=(stop,), daemon=True).start()
+        cleanup = asyncio.create_task(hourly_cleanup())
         try:
             yield
         finally:
             stop.set()
+            cleanup.cancel()
+            await asyncio.gather(cleanup, return_exceptions=True)
 
 
 streams = tables.Streams()
@@ -289,8 +330,8 @@ class Dish(Named):
 
 class Meal(Model):
     title: str = Field(min_length=1, max_length=36)
-    starts: str
-    guests: int = Field(ge=0, le=tables.MAX_GUESTS)
+    starts: str = ""
+    guests: int = Field(0, ge=0, le=tables.MAX_GUESTS)
     opened: bool = True
 
 
@@ -336,8 +377,8 @@ def meal_by_token(c, token, request):
     ).fetchone()
     if not row:
         limits.take(("bad-invite", request.state.ip, 40, 60), reason="无效邀请过多")
-        raise HTTPException(404, "邀请不存在，请向主人索取新链接")
-    return row
+        raise HTTPException(404, "这桌已失效，请向主人索取新链接")
+    return lifecycle.effective(row)
 
 
 @app.get("/api/menu")
@@ -419,15 +460,13 @@ def create_table(order, request, ready):
         local = datetime.fromtimestamp(placed, timezone(timedelta(hours=8)))
         title = f"{local.month}月{local.day}日 {local:%H:%M}"
         token = secrets.token_urlsafe(24)
-        meal_id = c.execute(
-            "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)", (token, title)
-        ).lastrowid
+        meal_id = lifecycle.create(c, token, title, "", 0, True, "guest", bool(items or order.note))
         ident = record_order(c, meal_id, order, items, proof, placed)
         if order.editor:
             member = tables.join(c, meal_id, digest(order.editor), order.name, ident, ready)
             if not order.name:
                 c.execute("UPDATE orders SET name=? WHERE id=?", (member["alias"], ident))
-        if items:
+        if MAIL and items:
             meal_mail.schedule(c, meal_id, MAIL)
         tables.change(c, request, meal_id, "created")
         return dict(id=ident, duplicate=False, token=token, title=title)
@@ -449,7 +488,9 @@ def submit(token: str, order: Order, request: Request):
         items = order_items(c, order.items)
         limits.joining(request)
         ident = record_order(c, meal["id"], order, items, proof, int(time.time()))
-        meal_mail.schedule(c, meal["id"], MAIL)
+        lifecycle.touch(c, meal["id"])
+        if MAIL:
+            meal_mail.schedule(c, meal["id"], MAIL)
         tables.change(c, request, meal["id"], "selection")
         return dict(id=ident, duplicate=False)
 
@@ -490,17 +531,17 @@ def receipt_meals(history: ReceiptMeals, request: Request):
     # One read for the local receipt list. Never join a table or return its orders.
     tokens = set(history.tokens)
     placeholders = ",".join("?" for _ in tokens)
-    now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%dT%H:%M")
+    now = lifecycle.now()
     with db() as c:
         rows = c.execute(
-            f"""SELECT token,title,starts,opened FROM meals
+            f"""SELECT token,title,starts,opened,created_by,created_at,last_activity_at FROM meals
                 WHERE token IN ({placeholders}) AND (token!='demo' OR ?)""",
             (*tokens, DEMO),
         )
         return [
             dict(token=row["token"], title=row["title"],
                  state="closed" if not row["opened"] else
-                       "past" if row["starts"] and row["starts"] <= now else "open")
+                       "open" if lifecycle.effective(row, now)["opened"] else "past")
             for row in rows
         ]
 
@@ -574,13 +615,14 @@ def edit_selection(token: str, request: Request, edit: OwnSelection):
             order_id = c.execute("""INSERT INTO orders(meal,proof,name,note,items,updated)
                 VALUES(?,?,?,?,?,?)""", (room, "shared:" + secrets.token_hex(32), edit.alias,
                                          edit.note, json.dumps(items), now)).lastrowid
-        c.execute("""UPDATE participants SET order_id=?, alias=?, ready=?, version=version+1,
-                     mutation=? WHERE id=?""",
-                  (order_id, edit.alias, edit.ready, edit.mutation, member["id"]))
-        if MAIL:
-            changed = meal_mail.selection_changed(old, items, previous, edit.note)
-            if changed or member["ready"] != edit.ready:
-                meal_mail.schedule(c, room, MAIL, changed=changed, has_items=bool(items))
+        c.execute("""UPDATE participants SET order_id=?, alias=?, ready=?, ever_ready=max(ever_ready,?),
+                     version=version+1, mutation=? WHERE id=?""",
+                  (order_id, edit.alias, edit.ready, edit.ready, edit.mutation, member["id"]))
+        changed = tables.selection_changed(old, items, previous, edit.note)
+        if changed or (edit.ready and not member["ever_ready"]):
+            lifecycle.touch(c, room)
+        if MAIL and (changed or member["ready"] != edit.ready):
+            meal_mail.schedule(c, room, MAIL, changed=changed, has_items=bool(items))
         event = dict(actor=member["id"], alias=edit.alias, version=edit.version + 1)
         if added:
             event["added"] = [i["id"] for i in added]
@@ -653,7 +695,7 @@ def read_meal(ident: int):
 
 
 def fill_meal(c, m, live):
-    m["opened"] = bool(m["opened"])
+    m.update(lifecycle.effective(m))
     m["revision"] = tables.state(c, m["id"])[0]
     m["participants"] = [dict(row) for row in c.execute(
         "SELECT alias,ready,order_id FROM participants WHERE meal=? ORDER BY id", (m["id"],)
@@ -824,28 +866,40 @@ def delete_dish(ident: int):
 def save_meal(ident: int, value: Meal, request: Request):
     if value.starts:
         try:
-            datetime.strptime(value.starts, "%Y-%m-%dT%H:%M")
-        except ValueError:
-            raise HTTPException(400, "请填写就餐时间")
+            lifecycle.reservation(value.starts)
+        except (ValueError, OverflowError, OSError):
+            raise HTTPException(400, "请填写有效的就餐时间")
     with db(True) as c:
-        previous = by_id(c, "meals", ident) if ident else None
-        check(value.starts or (previous and not previous["starts"]), "请填写就餐时间")
-        check(value.guests or (previous and not previous["guests"]), "请填写聚餐人数")
         if ident:
+            previous = lifecycle.effective(by_id(c, "meals", ident))
+            reopening = value.opened and not previous["opened"]
+            starts = value.starts
+            if reopening and starts and lifecycle.reservation(starts) <= lifecycle.now():
+                starts = ""
+            if reopening or (previous["starts"] and not starts and value.opened):
+                lifecycle.touch(c, ident)
             c.execute(
                 "UPDATE meals SET title=?,starts=?,guests=?,opened=? WHERE id=?",
-                (value.title, value.starts, value.guests, value.opened, ident),
+                (value.title, starts, value.guests, value.opened, ident),
             )
             kind = "updated" if value.opened == previous["opened"] else (
                 "reopened" if value.opened else "closed")
             tables.change(c, request, ident, kind)
         else:
             limits.take(("admin-open", request.state.ip, 10, 60), reason="开桌太频繁")
-            ident = c.execute(
-                "INSERT INTO meals(title,starts,guests,opened,token) VALUES (?,?,?,?,?)",
-                (value.title, value.starts, value.guests, value.opened, secrets.token_urlsafe(24)),
-            ).lastrowid
+            ident = lifecycle.create(c, secrets.token_urlsafe(24), value.title, value.starts,
+                                     value.guests, value.opened, "chef")
     return dict(id=ident)
+
+
+@manage.delete("/meals/{ident}")
+def delete_meal(ident: int, revision: int, request: Request):
+    with db(True) as c:
+        by_id(c, "meals", ident)
+        check(revision == tables.state(c, ident)[0], "点单有变，请刷新后再删除", 409)
+        lifecycle.remove(c, ident)
+        request.state.changed_room = ident
+    return {"ok": True}
 
 
 class Preparation(Model):

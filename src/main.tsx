@@ -85,6 +85,24 @@ const invite = location.pathname.startsWith('/i/')
   : ''
 const cartStore = guestCart(invite)
 
+function useMinutesLeft(end?: number | null) {
+  const [, tick] = useState(0)
+  const left = end ? end * 1000 - Date.now() : Infinity
+  useEffect(() => {
+    if (!end) return
+    const refresh = () => tick((n) => n + 1)
+    const timer = left > 0 ? window.setTimeout(
+      refresh, Math.min(86400000, left > 7200000 ? left - 7200000 : (left % 60000 || 60000)),
+    ) : undefined
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [end, left])
+  return Math.max(0, Math.ceil(left / 60000))
+}
+
 function hasRequired(d: Dish) {
   return d.options.some((o) => o.required)
 }
@@ -305,8 +323,9 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     },
     [cart],
   )
+  const remaining = useMinutesLeft((table?.meal ?? data?.meal)?.expiresAt)
   const canOrder = invite
-    ? !!(table?.meal ?? data?.meal)?.opened && !!mine
+    ? remaining > 0 && !!(table?.meal ?? data?.meal)?.opened && !!mine
     : !!data
   const renderAction = useCallback(
     (d: Dish, follow = false) => {
@@ -358,6 +377,8 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     window.scrollTo(0, 0)
   }
 
+  if (live.removed)
+    return <PageStatus label="饭局已结束" error="这桌已失效，请向主人索取新链接" home />
   if (!data)
     return (
       <PageStatus
@@ -369,7 +390,8 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     )
 
   const { dishes, categories } = data
-  const meal = table ? { ...table.meal, token: invite } : data.meal
+  const currentMeal = table ? { ...table.meal, token: invite } : data.meal
+  const meal = currentMeal && !remaining ? { ...currentMeal, opened: false } : currentMeal
   const counts = table?.counts ?? data.counts
   const total = table?.participants ?? data.total
   const visible = counts.filter(
@@ -504,10 +526,10 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const mealInfo =
     meal &&
     [
+      !meal.opened ? '已截止' : remaining <= 120 && `剩余 ${remaining} 分钟`,
       meal.title,
       meal.starts && when(meal.starts),
       meal.guests ? partySize(meal.guests) : '',
-      !meal.opened && '已截止',
     ]
       .filter(Boolean)
       .join(' · ')

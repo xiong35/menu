@@ -960,14 +960,38 @@ button:disabled:has(.waiting) {
 .meal-select {
   margin: 12px 0;
 }
-.meal-select select {
-  min-height: var(--button-height);
-  height: var(--button-height);
-  line-height: normal;
-  padding-block: 0;
+.meal-select .meal-switch {
+  justify-content: space-between;
   font-size: 13px;
-  flex: 1;
-  width: 0;
+  background: var(--card);
+}
+.meal-switch span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.meal-groups details + details {
+  border-top: 1px solid var(--line);
+}
+.meal-groups summary {
+  padding: 11px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.meal-groups button.line {
+  font-size: 12px;
+  text-align: left;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.meal-groups button[aria-pressed='true'] {
+  background: var(--paper);
+  font-weight: 700;
+}
+.meal-groups small {
+  white-space: nowrap;
 }
 .admin .meal-card {
   padding-block: 10px;
