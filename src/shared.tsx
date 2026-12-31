@@ -81,6 +81,8 @@ export type Preparation = {
   note?: string
 }
 export type Party = Meal & {
+  revision: number
+  participants: { alias: string; ready: number; order_id: number | null }[]
   orders: Receipt[]
   shopping: Ingredient[]
   plan: (Serving & { name: string; ingredients?: Ingredient[] })[]

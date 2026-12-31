@@ -451,6 +451,7 @@ export function ChefMenu({
   save,
   close,
   busy,
+  changed,
   refreshing,
   error,
   reload,
@@ -460,6 +461,7 @@ export function ChefMenu({
   save: (url: string, data: Serving[]) => Promise<unknown>
   close: () => void
   busy: boolean
+  changed: boolean
   refreshing: boolean
   error: string
   reload: () => Promise<boolean>
@@ -580,6 +582,18 @@ export function ChefMenu({
               {m.orders.length} 份点单 · 点了 {counts.length} 道菜
               {notes.length ? ' · ' + notes.length + ' 条留言' : ''}
             </p>
+            {changed && (
+              <p role="alert">
+                点单有更新{' '}
+                <button
+                  className="link"
+                  disabled={busy}
+                  onClick={() => reload()}
+                >
+                  刷新点单
+                </button>
+              </p>
+            )}
             <MealNotes info={info} />
             {counts.length > 0 && (
               <div className="chips">
@@ -775,14 +789,12 @@ export function ChefMenu({
               className="primary grow"
               disabled={
                 busy ||
+                changed ||
                 !draft.length ||
                 (!dirty && !!m.plan.length && !m.opened)
               }
               onClick={() =>
-                save(
-                  'plan/' + m.id + '?latest_order=' + (m.orders[0]?.id || 0),
-                  draft,
-                )
+                save('plan/' + m.id + '?revision=' + m.revision, draft)
               }
             >
               {refreshing ? (

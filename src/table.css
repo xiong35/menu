@@ -62,3 +62,20 @@ dialog footer.table-actions {
   justify-content: center;
   gap: 6px;
 }
+.table-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.table-people small {
+  padding: 4px 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+}
+.table-people .done {
+  color: var(--ink);
+  font-weight: 500;
+}

@@ -1,3 +1,4 @@
+import { useTableFeed } from './useTableFeed'
 import { PageStatus, Progress } from './Feedback'
 import { ThemeAvatar } from './Skin'
 import { useEffect, useState } from 'react'
@@ -26,6 +27,7 @@ import {
   type Dish,
   type Message,
   type Meal,
+  type Party,
 } from './shared'
 import { Panda, Art } from './Art'
 import { DishEditor } from './DishEditor'
@@ -116,6 +118,37 @@ export default function Admin({ say }: { say: Message }) {
     }
   }
   const m = dash?.meals.find((m) => m.id === active) || dash?.meals[0]
+  const updates = useTableFeed(tab === 0 && m ? m.token : '', () => {})
+  const needsReview = !!(m && updates && updates.revision > m.revision)
+  useEffect(() => {
+    // Never replace the version being reviewed in the chef editor.
+    if (!m || plan || busy || !needsReview) return
+    let canceled = false
+    const id = window.setTimeout(() => {
+      api<Party>('admin/meals/' + m.id)
+        .then((next) => {
+          if (!canceled)
+            setDash(
+              (d) =>
+                d && {
+                  ...d,
+                  meals: d.meals.map((row) =>
+                    row.id === next.id && next.revision > row.revision
+                      ? next
+                      : row,
+                  ),
+                },
+            )
+        })
+        .catch(() => {
+          if (!canceled) fail('点单有变，请刷新记录')
+        })
+    }, 180)
+    return () => {
+      canceled = true
+      clearTimeout(id)
+    }
+  }, [updates, m, plan, busy, needsReview])
   function close() {
     if (!busy) {
       fail('')
@@ -272,7 +305,8 @@ export default function Admin({ say }: { say: Message }) {
         dash={dash}
         close={close}
         save={act}
-        error={error}
+        error={error || (needsReview ? '点单有变，请刷新核对后再确认' : '')}
+        changed={needsReview}
         busy={busy}
         refreshing={pending === 'refresh'}
         reload={() => refresh()}
@@ -466,9 +500,21 @@ export default function Admin({ say }: { say: Message }) {
                 </button>
               </div>
               <p className="muted">
-                {partySize(m.guests)} · {m.orders.length} 份点单 ·{' '}
-                {requests.length} 道菜
+                {partySize(m.guests)} ·{' '}
+                {m.participants.length && updates
+                  ? updates.ready + '/' + updates.participants + ' 人点好'
+                  : m.orders.length + ' 份点单'}{' '}
+                · {requests.length} 道菜
               </p>
+              {!!m.participants.length && (
+                <div className="table-people" aria-label="点菜进度">
+                  {m.participants.map((person, i) => (
+                    <small className={person.ready ? 'done' : ''} key={i}>
+                      {person.alias} · {person.ready ? '✓ 已点好' : '选菜中'}
+                    </small>
+                  ))}
+                </div>
+              )}
               <div className="chips">
                 {requests.map((i) => (
                   <span
