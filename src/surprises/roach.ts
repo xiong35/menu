@@ -55,7 +55,7 @@ function pixels(ctx: CanvasRenderingContext2D, step: number) {
   )
 }
 
-export function crawl(layer: HTMLElement): Scene {
+export function crawl(layer: HTMLElement, onStomp: () => void): Scene {
   const target = document.createElement('button')
   target.type = 'button'
   target.className = 'roach-target'
@@ -74,8 +74,37 @@ export function crawl(layer: HTMLElement): Scene {
   const turn = Math.random() < 0.5 ? -1 : 1
   const duration = Math.min(7800, 3400 + innerWidth * 2.5)
   let last = -1
+  let hit: { x: number; at: number } | undefined
+  target.addEventListener(
+    'click',
+    () => {
+      const { left, width } = target.getBoundingClientRect()
+      hit = { x: left + width / 2, at: performance.now() }
+      layer.inert = true
+      target.style.pointerEvents = 'none'
+      onStomp()
+    },
+    { once: true },
+  )
+
+  function drop(x: number, elapsed: number) {
+    // Freeze the legs, squash in place, then let the flat sprite fall from above.
+    const squash = 1 - (1 - clamp(elapsed / 90)) ** 3
+    const t = clamp((elapsed - 240) / 900)
+    if (t >= 1) return false
+    const sway = Math.sin(t * Math.PI * 3) * direction
+    if (t > 0) {
+      const left = Math.max(24, Math.min(innerWidth - 24, x)) + 10 * sway
+      const top = mix(-16, innerHeight + 16, t * t)
+      target.style.transform = `translate(${left}px, ${top}px) translate(-50%, -50%)`
+    }
+    bug.style.transform = `rotate(${sway * 16}deg) scale(${direction * mix(1, 1.35, squash)}, ${mix(1, 0.34, squash)})`
+    bug.style.opacity = t > 0 ? '1' : String(1 - clamp((elapsed - 160) / 80))
+    return true
+  }
   return {
     draw(ms) {
+      if (hit) return drop(hit.x, performance.now() - hit.at)
       const t = ms / duration
       if (t >= 1) return false
       // Dash, hesitate with twitching antennae, then change course.

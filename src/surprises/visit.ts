@@ -9,6 +9,7 @@ export async function visit(
   kind: SurpriseKind,
   signal: AbortSignal,
   pin: PinPhoto,
+  onStomp: () => void,
   skin = 'classic',
 ) {
   const layer = document.createElement('div')
@@ -21,19 +22,18 @@ export async function visit(
     kind === 'doupi-line' ? 'line' : kind === 'doupi-orb' ? 'orb' : undefined
   const scene =
     kind === 'roach'
-      ? crawl(layer)
+      ? crawl(layer, onStomp)
       : await pounce(layer, signal, pin, skin, forced)
   if (!scene || signal.aborted) return
-  return new Promise<boolean>((resolve) => {
+  return new Promise<void>((resolve) => {
     let frame: number
-    let stomped = false
     const start = performance.now()
     function finish() {
       cancelAnimationFrame(frame)
       signal.removeEventListener('abort', finish)
       window.removeEventListener('resize', finish)
       layer.remove()
-      resolve(stomped)
+      resolve()
     }
     function animate(time: number) {
       if (
@@ -48,13 +48,7 @@ export async function visit(
     }
     signal.addEventListener('abort', finish, { once: true })
     window.addEventListener('resize', finish, { once: true })
-    if (kind === 'roach') {
-      scene.draw(0)
-      layer.onclick = () => {
-        stomped = true
-        finish()
-      }
-    }
+    if (kind === 'roach') scene.draw(0)
     document.body.append(layer)
     frame = requestAnimationFrame(animate)
   })

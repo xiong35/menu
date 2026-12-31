@@ -78,7 +78,7 @@ export function useMenuSurprises(
       try {
         const { visit } = await import('./visit')
         if (!controller.signal.aborted) {
-          const stomped = await visit(
+          await visit(
             kind,
             controller.signal,
             (key, dish) => {
@@ -97,9 +97,9 @@ export function useMenuSurprises(
               }, 20_000)
               restoreTimers.add(timer)
             },
+            () => stomp.current(),
             skin,
           )
-          if (stomped) stomp.current()
         }
       } catch {
         // A missing optional asset must not interrupt ordering.
