@@ -44,6 +44,10 @@ import { ChefMenu, choices, FinalDishes, MealNotes } from './ChefMenu'
 
 type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 const sections = ['饭局', '菜品', '分类', '采购', '食材', '语录', '更多']
+const repository = 'https://github.com/xiong35/menu'
+// Local previews can be ahead of the latest published tag.
+const preview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+const releases = repository + '/releases'
 
 export default function Admin({ say }: { say: Message }) {
   return (
@@ -51,7 +55,7 @@ export default function Admin({ say }: { say: Message }) {
       <Kitchen say={say} />
       <footer className="admin-footer">
         <a
-          href="https://github.com/xiong35/menu"
+          href={repository}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="GitHub 项目 xiong35/menu（新窗口打开）"
@@ -59,7 +63,15 @@ export default function Admin({ say }: { say: Message }) {
           <Github size={14} aria-hidden="true" />
           xiong35/menu
         </a>
-        <span>v{version}</span>
+        <a
+          className="admin-version"
+          href={preview ? releases : `${releases}/tag/v${version}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`v${version}，查看${preview ? '已发布版本' : '更新说明'}（新窗口打开）`}
+        >
+          v{version}
+        </a>
       </footer>
     </div>
   )

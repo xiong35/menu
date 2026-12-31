@@ -4,6 +4,10 @@
 
 普通推送和拉取请求只运行 [Check menu](../.github/workflows/check.yml)。在 GitHub Actions 选择「部署菜单 → Run workflow → main」才会[发布](../.github/workflows/deploy.yml)。两条流程都执行 `npm run check`。
 
+- 每次合并或直接推送到 main 都要[更新版本号和说明](../README.md#提交-pr)。CI 对比 PR 目标分支或推送前的 main，检查版本递增、两个包文件一致，以及同版本中文说明。PR 只保留模板标题和注释也会失败。需要禁止检查失败的 PR 合并时，在 main 的分支规则中将 `check` 设为必需。
+- 部署前会拒绝小于或等于已有最高正式版本标签的版本。一次上线包含多个 PR 时，按版本从新到旧合并上次发布以来的说明。部署成功后，独立的 release 任务才会为同一提交创建 [GitHub Release](https://github.com/xiong35/menu/releases) 和 `vX.Y.Z` 标签。只有这个任务申请仓库写权限。
+- 如果部署成功但发布说明失败，先检查该标签和 Release 是否已存在。两者均未创建时，在原工作流中只重跑失败的 release 任务，避免再次部署。
+
 首次使用部署按钮前，需要自行准备服务器和 GitHub 的 `production` 环境。
 
 - 服务端按 [README](../README.md#正式运行) 配置 HTTPS、独立运行账号和单个 worker。把 `MENU_DATA` 留在版本目录之外。更新时保留 `menu.db`、`operations.db` 和本地 `pictures/`。前者存订单和饭局，管理库另存密码设置、上线状态、备份计划和索引。

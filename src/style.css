@@ -763,7 +763,7 @@ button:disabled:has(.waiting) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.admin-footer span {
+.admin-footer .admin-version {
   border-left: 1px solid var(--stroke-strong);
   padding-left: 12px;
   font: 11px/1.1 var(--mono);

@@ -12,13 +12,25 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      notes: ${{ steps.release.outputs.notes }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: 检查发布版本并汇总上次发布以来的中文说明
+        id: release
+        run: |
+          set -euo pipefail
+          tags=$(git tag --list 'v*')
+          notes=$(RELEASE_TAGS="$tags" node scripts/check-release.mjs --notes | base64 -w0)
+          echo "version=$(jq -er .version package.json)" >> "$GITHUB_OUTPUT"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -51,3 +63,21 @@ jobs:
             -o UserKnownHostsFile="$tmp/known_hosts" -o StrictHostKeyChecking=yes \
             -o ConnectTimeout=20 -o ConnectionAttempts=2 \
             "menudeploy@$DEPLOY_HOST" "deploy $GITHUB_SHA"
+
+  release:
+    needs: [check, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: 为已部署的提交创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          NOTES: ${{ needs.check.outputs.notes }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${NOTES:?}" | base64 -d > "$RUNNER_TEMP/notes.md"
+          gh release create "v${VERSION:?}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

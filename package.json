@@ -8,7 +8,8 @@
     "dev": "vite --host 127.0.0.1",
     "test": "npm run test:ui && python -m unittest discover -s tests -v",
     "test:ui": "node --experimental-strip-types --test tests/*.test.mjs",
-    "check": "npm run build && npm test"
+    "check:release": "node scripts/check-release.mjs",
+    "check": "npm run check:release && npm run build && npm test"
   },
   "dependencies": {
     "react": "^19.1.1",
