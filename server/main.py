@@ -586,6 +586,20 @@ def presence(token: str, request: Request, identity: Identity):
     return {"ok": True}
 
 
+@app.post("/api/tables/{token}/leave")
+def leave_table(token: str, request: Request, identity: Identity):
+    limits.take(("presence", request.state.visitor, 30, 60))
+    with db(True) as c:
+        room = meal_by_token(c, token, request)["id"]
+        member = tables.editor_row(c, room, digest(identity.editor))
+        check(member, "请先加入饭局", 403)
+        # Match idle expiry. Keep the editor, order and kitchen review intact.
+        if member["last_seen"] > tables.cutoff():
+            c.execute("UPDATE participants SET last_seen=0 WHERE id=?", (member["id"],))
+            request.state.changed_room = room
+    return {"ok": True}
+
+
 @app.post("/api/tables/{token}/join")
 def join_table(token: str, request: Request, identity: JoinTable):
     key = digest(identity.editor)

@@ -48,9 +48,9 @@ export function PageStatus({
               重试
             </button>
             {home && (
-              <a className="soft" href="/">
+              <button className="soft" onClick={() => location.replace('/')}>
                 回菜单
-              </a>
+              </button>
             )}
           </div>
         </>

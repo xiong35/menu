@@ -13,14 +13,22 @@
     margin: 0 12px 48px;
   }
 }
-.meal-info .table-share {
+.meal-links {
+  display: flex;
+  gap: 14px;
+  margin-left: auto;
+  flex: none;
+}
+.meal-links .link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
-  flex: none;
   font-size: 11px;
-  min-height: 30px;
+  min-height: 32px;
+}
+.meal-info .live-dot {
+  flex: none;
+  margin-right: 0;
 }
 .table-status {
   font-size: 12px;

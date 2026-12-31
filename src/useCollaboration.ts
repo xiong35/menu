@@ -59,6 +59,35 @@ export function useCollaboration(
   const cooling = useRef(false)
   const joining = useRef(false)
   const lastSeen = useRef(0)
+  const leaving = useRef(false)
+  // A late join, edit or heartbeat must not put us back in the roster.
+  const inFlight = useRef(new Set<Promise<unknown>>())
+  async function atTable<T>(action: string, body: unknown) {
+    const request = api<T>(path + action, body)
+    inFlight.current.add(request)
+    try {
+      return await request
+    } finally {
+      inFlight.current.delete(request)
+    }
+  }
+  async function leave() {
+    if (leaving.current) return
+    leaving.current = true
+    clearTimeout(timer.current)
+    clearTimeout(retry.current)
+    // A broken connection must not trap the guest on the invitation URL.
+    // If the server can't be reached, normal idle expiry clears the seat.
+    const editorKey = editor.current
+    const notify = Promise.allSettled(inFlight.current).then(() =>
+      editorKey ? api(path + '/leave', { editor: editorKey }) : undefined,
+    )
+    await Promise.race([
+      notify.catch(() => {}),
+      new Promise((resolve) => window.setTimeout(resolve, 2500)),
+    ])
+    location.replace('/')
+  }
   // Reuse the creator's identity even when this browser cannot persist it.
   function adoptEditor(newToken: string, credential: string) {
     editor.current = credential
@@ -101,6 +130,7 @@ export function useCollaboration(
   function reportActivity() {
     const now = Date.now()
     if (
+      leaving.current ||
       document.hidden ||
       !latest.current ||
       opened === false ||
@@ -109,7 +139,7 @@ export function useCollaboration(
     )
       return
     lastSeen.current = now
-    void api(path + '/presence', { editor: editor.current }).catch((e) => {
+    void atTable('/presence', { editor: editor.current }).catch((e) => {
       if (e instanceof ApiError && e.status === 404) setRemoved(true)
       else if (e instanceof ApiError && e.status === 409) setError(e.message)
     })
@@ -159,11 +189,18 @@ export function useCollaboration(
   }
   async function flush() {
     const change = draft.current
-    if (!change || sending.current || joining.current || cooling.current) return
+    if (
+      !change ||
+      leaving.current ||
+      sending.current ||
+      joining.current ||
+      cooling.current
+    )
+      return
     sending.current = true
     clearTimeout(retry.current)
     try {
-      const saved = await api<Mine>(path + '/selection', {
+      const saved = await atTable<Mine>('/selection', {
         ...change,
         editor: editor.current,
       })
@@ -219,6 +256,7 @@ export function useCollaboration(
 
   async function join(discard = false) {
     if (
+      leaving.current ||
       !token ||
       !dishes ||
       joining.current ||
@@ -233,11 +271,9 @@ export function useCollaboration(
         editor.current = localStorage.getItem(key(token)) || proof()
         rememberEditor(token, editor.current)
       }
-      const server = await api<Mine>(path + '/join', {
-        editor: editor.current,
-        alias:
-          savedGuestAlias() ?? guestAlias(dishes, await loadAliasPrefixes()),
-      })
+      const alias = savedGuestAlias() ?? guestAlias(dishes, await loadAliasPrefixes())
+      if (leaving.current) return
+      const server = await atTable<Mine>('/join', { editor: editor.current, alias })
       lastSeen.current = Date.now()
       accept(server)
       if (!draft.current) {
@@ -346,5 +382,6 @@ export function useCollaboration(
     cooling: cooling.current,
     conflict,
     reconnect,
+    leave,
   }
 }

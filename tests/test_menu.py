@@ -217,6 +217,30 @@ class MenuTest(unittest.TestCase):
             self.assertEqual(self.c.get(path).json()["meal"]["expiresAt"], deadline)
             self.assertEqual(self.c.get(path).json()["participants"], 1)
 
+    def test_leave_removes_only_my_presence_and_preserves_my_order(self):
+        self.login()
+        path = "/api/tables/demo"
+        who = {"editor": "a"*64}
+        self.c.post(path+"/join", json=who).raise_for_status()
+        other = self.c.post(path+"/join", json={"editor": "b"*64}).json()
+        mine = self.c.post(path+"/selection", json=dict(
+            who, alias="小葱", mutation="e"*64, version=0,
+            items=[{"id": 1}], note="少放糖", ready=True)).json()
+        before = self.c.get(path).json()
+        self.assertEqual((before["participants"], before["ready"]), (2, 1))
+        with patch.object(main.streams, "wake") as wake:
+            self.assertEqual(self.c.post(path+"/leave", json={"editor": "c"*64}).status_code, 403)
+            self.c.post(path+"/leave", json=who).raise_for_status()
+            self.c.post(path+"/leave", json=who).raise_for_status()
+            wake.assert_called_once()
+        self.assertEqual(self.c.get(path).json(),
+                         dict(before, activeIds=[other["id"]], participants=1, ready=0))
+        kitchen = self.c.get("/api/admin/data").json()["meals"][0]
+        self.assertEqual(len(kitchen["participants"]), 1)
+        self.assertEqual(kitchen["orders"][0]["note"], "少放糖")
+        self.assertEqual(self.c.post(path+"/join", json=who).json(), mine)
+        self.assertEqual(self.c.get(path).json(), before)
+
     def test_only_active_guests_count_toward_progress(self):
         path = "/api/tables/demo"
         first, second = [{"editor": key*64} for key in "ab"]

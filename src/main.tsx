@@ -254,6 +254,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState(false)
+  const [confirmLeave, setConfirmLeave] = useState(false)
   const skin = useSkin()
   const [rankFilter, setRankFilter] = useState(0)
   const [opening, setOpening] = useState(false)
@@ -270,7 +271,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     invite,
     data?.dishes,
     !!data?.meal && tab !== 2,
-    tab !== 0 || !!current || checkout || success,
+    tab !== 0 || !!current || checkout || success || confirmLeave,
     announce,
   )
   const { mine, table, selection: personal, change } = live
@@ -301,6 +302,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       tab === 0 &&
       !current &&
       !checkout &&
+      !confirmLeave &&
       !success &&
       !(skin === 'classic' && filters.searching),
     skin,
@@ -397,10 +399,11 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     (c) =>
       !rankFilter || cart.some((x) => x.id === c.id) === (rankFilter === 1),
   )
+  const waitingForSync = live.saving && !live.error && !live.slow
   const share = (
     <button
       type="button"
-      className="link table-share"
+      className="link"
       onClick={() =>
         copy(location.origin + '/i/' + invite, () => say('邀请链接已复制'))
       }
@@ -607,8 +610,51 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
         <div className="menu-info meal-info">
           <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
           <span>{mealInfo}</span>
-          {meal.opened && share}
+          <div className="meal-links">
+            {meal.opened && share}
+            <button
+              type="button"
+              className="link"
+              aria-haspopup="dialog"
+              onClick={() => setConfirmLeave(true)}
+            >
+              退出饭局
+            </button>
+          </div>
         </div>
+      )}
+      {meal && confirmLeave && (
+        <Sheet title="退出饭局？" busy={busy} close={() => setConfirmLeave(false)}>
+          <div className="body">
+            已同步的菜和留言会保留。重新打开邀请链接就能回到这桌。
+            {live.saving && !waitingForSync && (
+              <p role="alert">还有修改未同步，退出后请重新进入饭局确认。</p>
+            )}
+          </div>
+          <footer>
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => setConfirmLeave(false)}
+            >
+              取消
+            </button>
+            <button
+              className="primary grow"
+              disabled={busy || waitingForSync}
+              onClick={() => {
+                setBusy(true)
+                void live.leave()
+              }}
+            >
+              {busy || waitingForSync ? (
+                <Progress>{busy ? '正在退出' : '正在同步'}</Progress>
+              ) : (
+                '退出并回到首页'
+              )}
+            </button>
+          </footer>
+        </Sheet>
       )}
 
       <div
