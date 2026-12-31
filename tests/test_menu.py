@@ -131,6 +131,103 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(missing.status_code, 404)
         self.assertNotIn("immutable", missing.headers.get("cache-control", ""))
 
+    def test_same_nickname_for_table_and_kitchen(self):
+        for path, digit in [("/api/orders", "1"), ("/api/tables", "2")]:
+            start = {"proof":digit*64, "editor":"a"*64, "items":[{"id":1}],
+                     "name":"土豆"}
+            table = self.c.post(path, json=start).json()
+            url = "/api/tables/"+table["token"]
+            def join(key, alias=""):
+                return self.c.post(url+"/join", json={"editor":key*64, "alias":alias}).json()
+            self.assertEqual(join("a", "新名字")["alias"], "土豆")
+            self.assertEqual(join("b", "土豆")["alias"], "土豆2")
+            self.assertEqual(join("b")["alias"], "土豆2")
+            self.assertEqual(self.c.get(url).json()["activity"]["alias"], "土豆2")
+            with main.db() as c:
+                self.assertEqual(c.execute("SELECT name FROM orders WHERE id=?", (table["id"],)).fetchone()[0], "土豆")
+            saved = self.c.post(url+"/selection", json=dict(editor="a"*64, version=0,
+                                mutation="3"*64, alias="豆皮", items=[{"id":1}], ready=True))
+            self.assertEqual(saved.json()["alias"], "豆皮")
+            self.assertEqual(self.c.get(url).json()["activity"]["alias"], "豆皮")
+            with main.db() as c:
+                self.assertEqual(c.execute("SELECT name FROM orders WHERE id=?", (table["id"],)).fetchone()[0], "豆皮")
+            self.assertEqual(join("c", "豆"*24)["alias"], "豆"*24)
+            self.assertEqual(join("d", "豆"*24)["alias"], "豆"*23+"2")
+
+    def test_empty_alias_uses_public_ingredients(self):
+        names = {i["name"] for dish in self.c.get("/api/menu").json()["dishes"]
+                 for i in dish["ingredients"]}
+        member = self.c.post("/api/tables/demo/join", json={"editor":"e"*64}).json()
+        self.assertIn(member["alias"], names)
+
+    def test_shared_table_ownership_retries_and_privacy(self):
+        start = {"proof":"1"*64, "editor":"a"*64, "items":[], "name":"小熊"}
+        table = self.c.post("/api/tables", json=start).json()
+        self.assertTrue(self.c.post("/api/tables", json=start).json()["duplicate"])
+        path = "/api/tables/"+table["token"]
+        def join(key):
+            return self.c.post(path+"/join", json={"editor":key*64}).json()
+        first, second = join("a"), join("b")
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(join("a"), first)
+        self.assertEqual(self.c.get(path).json()["participants"], 2)
+        self.assertEqual(self.c.get(path).json()["total"], 0)
+        def change(key="a", **patch):
+            body = dict(editor=key*64, mutation="2"*64, version=0,
+                        items=[{"id":1}], note="不公开的留言", alias="年糕", ready=False)
+            return self.c.post(path+"/selection", json=dict(body, **patch))
+        self.assertEqual(change("c").status_code, 403)
+        self.assertEqual(change(items=[{"id":1},{"id":1}]).status_code,400)
+        self.assertEqual(change(items=[{"id":4}]).status_code,400)
+        saved = change().json()
+        self.assertEqual(saved["version"], 1)
+        self.assertEqual(change().json(), saved)
+        self.assertEqual(change(mutation="5"*64).status_code,409)
+        self.assertTrue(change("b", note="第二位", alias="汤圆").is_success)
+        public = self.c.get(path)
+        for private in ("第二位","不公开的留言","a"*64,"mutation","editor","note","answers"):
+            self.assertNotIn(private,public.text)
+        self.assertEqual(public.json()["counts"][0]["count"],2)
+        self.assertEqual(join("b")["note"], "第二位")
+        self.assertTrue(change(items=[], mutation="3"*64, version=1).is_success)
+        self.assertEqual(self.c.get(path).json()["counts"][0]["count"],1)
+        self.assertEqual(join("b")["items"], [{"id":1,"answers":{}}])
+        self.assertEqual(join("a")["items"],[])
+        self.assertEqual(self.c.get("/api/admin/meals/"+str(table["id"])).status_code,401)
+
+    def test_shared_confirmation_guards_edits_and_closure(self):
+        self.login()
+        path = "/api/tables/demo"
+        identity = dict(editor="c"*64)
+        self.c.post(path+"/join",json=identity)
+        def edit(v, ready=True, flavor="微辣"):
+            return self.c.post(path+"/selection",json=dict(
+                **identity, alias="蛋挞", version=v, mutation=str(v)*64, ready=ready,
+                items=[dict(id=4, answers={"辣度":[flavor]})]))
+        self.assertTrue(edit(0).is_success)
+        self.assertEqual(self.c.get(path).json()["ready"],1)
+        before = self.data()["meals"][0]
+        self.assertTrue(edit(1,False,"特辣").is_success)
+        after = self.data()["meals"][0]
+        self.assertEqual(before["orders"][0]["id"],after["orders"][0]["id"])
+        self.assertGreater(after["revision"],before["revision"])
+        self.assertEqual(self.c.get(path).json()["ready"],0)
+        self.assertNotIn("特辣",self.c.get(path).text)
+        self.assertIn("特辣",after["orders"][0]["items"][0]["choices"][0])
+        def plan(suffix):
+            return self.c.post("/api/admin/plan/1?"+suffix,json=[dict(id=4,servings=1)])
+        self.assertEqual(plan("revision="+str(before["revision"])).status_code,409)
+        self.assertEqual(plan("latest_order="+str(after["orders"][0]["id"])).status_code,409)
+        self.assertTrue(edit(2).is_success)
+        self.assertEqual(len(self.c.get("/api/admin/export").json()["notifications"]),1)
+        self.assertTrue(plan("revision="+str(self.c.get(path).json()["revision"])).is_success)
+        self.assertFalse(self.c.get(path).json()["meal"]["opened"])
+        self.assertTrue(edit(2).is_success)
+        self.assertEqual(edit(3).status_code,409)
+        self.assertEqual(self.c.post(path+"/join",json={"editor":"e"*64}).status_code,409)
+        self.assertTrue(self.c.post("/api/admin/meals/1",json=dict(after,opened=True)).is_success)
+        self.assertTrue(edit(3).is_success)
+
     def test_login_rate_limit(self):
         for _ in range(8):
             self.login()

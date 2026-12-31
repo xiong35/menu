@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import guest_payload, pantry, quotes, storage
+from . import guest_payload, pantry, quotes, storage, tables
 from .bundle import download_archive
 from .operations import Operations, local_control
 from .paths import ROOT
@@ -104,6 +104,9 @@ def init():
         if c.execute("PRAGMA user_version").fetchone()[0] == 3:
             quotes.retire_old_default(c)
             c.execute("PRAGMA user_version=4")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 4:
+            tables.migrate(c)
+            c.execute("PRAGMA user_version=5")
 
 
 def deliver(row):
@@ -176,6 +179,7 @@ async def lifespan(_):
             stop.set()
 
 
+streams = tables.Streams()
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -210,6 +214,8 @@ async def protect(request: Request, call_next):
         if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > cap:
             return Response(status_code=413)
     resp = await call_next(request)
+    if resp.status_code < 300 and hasattr(request.state, "changed_room"):
+        streams.wake(request.state.changed_room)
     if (request.method in ("POST", "DELETE") and 200 <= resp.status_code < 300
             and re.fullmatch(r"/api/admin/(categories|dishes|availability|ingredients|quotes)/[0-9]+",
                              request.url.path)):
@@ -331,20 +337,9 @@ def browse(token: str = ""):
         if not token:
             return dict(**data, quotes=active_quotes, meal=None, counts=[], total=0)
         m = meal_by_token(c, token)
-        counts = {}
-        total = 0
-        for row in c.execute("SELECT items FROM orders WHERE meal=?", (m["id"],)):
-            total += 1
-            for d in json.loads(row["items"]):
-                counter = counts.setdefault(d["id"], dict(id=d["id"], name=d["name"], count=0))
-                counter["count"] += 1
-        return dict(
-            **data,
-            quotes=active_quotes,
-            meal=dict(token=m["token"], title=m["title"], starts=m["starts"], guests=m["guests"], opened=bool(m["opened"])),
-            counts=sorted(counts.values(), key=lambda x: -x["count"]),
-            total=total,
-        )
+        table = tables.summary(c, m)
+        return dict(**data, quotes=active_quotes, meal=dict(**table["meal"], token=token),
+                    counts=table["counts"], total=table["total"])
 
 
 def snapshot(dish, pick):
@@ -375,25 +370,34 @@ def validate_order(request: Request, order: Order):
     check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
 
 
-def record_order(c, meal_id, order: Order, proof, placed):
+def record_order(c, meal_id, order: Order, proof, placed, notify=True):
     items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
     ident = c.execute(
         "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
         (meal_id, proof, order.name, order.note, json.dumps(items), placed),
     ).lastrowid
-    c.execute(
-        "INSERT INTO notifications(order_id,status,due) VALUES (?,?,0)",
-        (ident, "queued" if MAIL else "off"),
-    )
+    if notify:
+        c.execute(
+            "INSERT INTO notifications(order_id,status,due) VALUES(?,?,0)",
+            (ident, "queued" if MAIL else "off"),
+        )
     return ident
 
 
+class StartOrder(Order):
+    editor: Optional[str] = Field(None, pattern="^[a-f0-9]{64}$")
+
+
 @app.post("/api/orders")
-def start_meal(order: Order, request: Request):
+def start_meal(order: StartOrder, request: Request):
+    return create_table(order, request, True)
+
+
+def create_table(order, request, ready):
     validate_order(request, order)
     # No meal ID exists on a first submission. Serialize retries across all tables
     # and roll back the new meal with its order if any dish fails validation.
-    proof = "direct:" + digest(order.proof)
+    proof = ("direct:" if ready else "table:") + digest(order.proof)
     with db(True) as c:
         past = c.execute(
             """SELECT o.id,m.token,m.title FROM orders o JOIN meals m ON o.meal=m.id
@@ -409,7 +413,12 @@ def start_meal(order: Order, request: Request):
         meal_id = c.execute(
             "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)", (token, title)
         ).lastrowid
-        ident = record_order(c, meal_id, order, proof, placed)
+        ident = record_order(c, meal_id, order, proof, placed, notify=ready)
+        if order.editor:
+            member = tables.join(c, meal_id, digest(order.editor), order.name, ident, ready)
+            if not order.name:
+                c.execute("UPDATE orders SET name=? WHERE id=?", (member["alias"], ident))
+        tables.change(c, request, meal_id, "created")
         return dict(id=ident, duplicate=False, token=token, title=title)
 
 
@@ -427,7 +436,104 @@ def submit(token: str, order: Order, request: Request):
             return dict(id=past["id"], duplicate=True)
         check(meal["opened"], "这顿饭已经截止点菜", 409)
         ident = record_order(c, meal["id"], order, proof, int(time.time()))
+        tables.change(c, request, meal["id"], "selection")
         return dict(id=ident, duplicate=False)
+
+
+class Identity(Model):
+    editor: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class JoinTable(Identity):
+    alias: str = Field("", max_length=24)
+
+
+class OwnSelection(Identity):
+    version: int = Field(ge=0)
+    mutation: str = Field(pattern="^[a-f0-9]{64}$")
+    alias: str = Field(min_length=1, max_length=24)
+    note: str = Field("", max_length=300)
+    items: list[Pick] = Field(max_length=50)
+    ready: bool
+
+
+class OpenTable(Order, Identity):
+    items: list[Pick] = Field(max_length=50)
+
+
+@app.post("/api/tables")
+def open_table(order: OpenTable, request: Request):
+    return create_table(order, request, False)
+
+
+@app.get("/api/tables/{token}")
+def table_summary(token: str):
+    with db() as c:
+        return tables.summary(c, meal_by_token(c, token))
+
+
+@app.get("/api/tables/{token}/events")
+def table_events(token: str, request: Request):
+    with db() as c:
+        room = meal_by_token(c, token)["id"]
+    return streams.response(request, room, lambda: table_summary(token))
+
+
+@app.post("/api/tables/{token}/join")
+def join_table(token: str, request: Request, identity: JoinTable):
+    key = digest(identity.editor)
+    with db(True) as c:
+        m = meal_by_token(c, token)
+        member = tables.editor_row(c, m["id"], key)
+        if not member:
+            check(m["opened"], "这顿饭已经截止点菜", 409)
+            throttle(request, "join", 60)
+            member = tables.join(c, m["id"], key, identity.alias)
+            tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
+        return tables.private(c, member)
+
+
+@app.post("/api/tables/{token}/selection")
+def edit_selection(token: str, request: Request, edit: OwnSelection):
+    throttle(request, "selection", 300)
+    check(len({p.id for p in edit.items}) == len(edit.items), "同道菜只能选择一次")
+    check(not edit.ready or edit.items, "请先选择一道菜")
+    with db(True) as c:
+        m = meal_by_token(c, token)
+        room = m["id"]
+        member = tables.editor_row(c, room, digest(edit.editor))
+        check(member, "请先加入饭局", 403)
+        if member["mutation"] == edit.mutation:
+            return tables.private(c, member)
+        check(m["opened"], "这顿饭已经截止点菜", 409)
+        check(member["version"] == edit.version, "另一页面已修改你的点菜单，请先读取最新选择", 409)
+        order_id = member["order_id"]
+        previous = by_id(c, "orders", order_id) if order_id else None
+        old = {item["id"]: item for item in json.loads(previous["items"])} if previous else {}
+        items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in edit.items]
+        added = [item for item in items if item["id"] not in old]
+        now = int(time.time())
+        if previous:
+            c.execute("UPDATE orders SET name=?,note=?,items=?,updated=? WHERE id=?",
+                      (edit.alias, edit.note, json.dumps(items), now, order_id))
+        elif items or edit.note:
+            order_id = c.execute("""INSERT INTO orders(meal,proof,name,note,items,updated)
+                VALUES(?,?,?,?,?,?)""", (room, "shared:" + secrets.token_hex(32), edit.alias,
+                                         edit.note, json.dumps(items), now)).lastrowid
+        c.execute("""UPDATE participants SET order_id=?, alias=?, ready=?, version=version+1,
+                     mutation=? WHERE id=?""",
+                  (order_id, edit.alias, edit.ready, edit.mutation, member["id"]))
+        if edit.ready:
+            c.execute("""INSERT INTO notifications(order_id,status,due)
+                SELECT ?,?,0 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE order_id=?)""",
+                      (order_id, "queued" if MAIL else "off", order_id))
+        elif not items:
+            c.execute("DELETE FROM notifications WHERE order_id=? AND status='queued'", (order_id,))
+        event = dict(actor=member["id"], alias=edit.alias, version=edit.version + 1)
+        if added:
+            event["added"] = [i["id"] for i in added]
+        tables.change(c, request, room, "ready" if edit.ready else "selection", **event)
+        return tables.private(c, tables.editor_row(c, room, member["editor"]))
 
 
 def logged_in(request):
@@ -486,21 +592,37 @@ def dashboard():
         return dict(**business_data(c, True), mail=MAIL, tos=bool(storage.client))
 
 
+@manage.get("/meals/{ident}")
+def read_meal(ident: int):
+    with db() as c:
+        meal = dict(by_id(c, "meals", ident))
+        fill_meal(c, meal, True)
+        return meal
+
+
+def fill_meal(c, m, live):
+    m["opened"] = bool(m["opened"])
+    m["revision"] = tables.state(c, m["id"])[0]
+    m["participants"] = [dict(row) for row in c.execute(
+        "SELECT alias,ready,order_id FROM participants WHERE meal=? ORDER BY id", (m["id"],)
+    )]
+    if not live:
+        m.pop("token")
+    m["plan"] = json.loads(m["plan"] or "[]")
+    m["shopping"] = json.loads(m["shopping"])
+    rows = c.execute(
+        """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
+        LEFT JOIN notifications n ON o.id=n.order_id WHERE o.meal=? AND o.items!='[]' ORDER BY o.id DESC""",
+        (m["id"],),
+    )
+    m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
+
+
 def business_data(c, live=False):
     catalog = menu(c, True, urls=live)
     meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY id DESC")]
     for m in meals:
-        m["opened"] = bool(m["opened"])
-        if not live:
-            m.pop("token")
-        m["plan"] = json.loads(m["plan"] or "[]")
-        m["shopping"] = json.loads(m["shopping"])
-        rows = c.execute(
-            """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
-            LEFT JOIN notifications n ON o.id=n.order_id WHERE o.meal=? ORDER BY o.id DESC""",
-            (m["id"],),
-        )
-        m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
+        fill_meal(c, m, live)
     if not live:
         catalog["notifications"] = [dict(row) for row in c.execute("SELECT * FROM notifications")]
     return dict(
@@ -638,7 +760,7 @@ def delete_dish(ident: int):
 
 
 @manage.post("/meals/{ident}")
-def save_meal(ident: int, value: Meal):
+def save_meal(ident: int, value: Meal, request: Request):
     if value.starts:
         try:
             datetime.strptime(value.starts, "%Y-%m-%dT%H:%M")
@@ -653,6 +775,9 @@ def save_meal(ident: int, value: Meal):
                 "UPDATE meals SET title=?,starts=?,guests=?,opened=? WHERE id=?",
                 (value.title, value.starts, value.guests, value.opened, ident),
             )
+            kind = "updated" if value.opened == previous["opened"] else (
+                "reopened" if value.opened else "closed")
+            tables.change(c, request, ident, kind)
         else:
             ident = c.execute(
                 "INSERT INTO meals(title,starts,guests,opened,token) VALUES (?,?,?,?,?)",
@@ -686,11 +811,15 @@ class Serving(Preparation):
 
 
 @manage.post("/plan/{ident}")
-def confirm(ident: int, plan: list[Serving], latest_order: Optional[int] = None):
+def confirm(ident: int, plan: list[Serving], request: Request,
+            latest_order: Optional[int] = None, revision: Optional[int] = None):
     check(0 < len(plan) <= 100 and len({p.id for p in plan}) == len(plan), "请先选择菜品")
     with db(True) as c:
         m = by_id(c, "meals", ident)
-        if latest_order is not None:
+        if revision is not None or c.execute(
+                "SELECT 1 FROM participants WHERE meal=? LIMIT 1", (ident,)).fetchone():
+            check(revision == tables.state(c, ident)[0], "点单有变，请刷新核对口味和忌口后再确认", 409)
+        elif latest_order is not None:
             latest = c.execute("SELECT COALESCE(MAX(id),0) FROM orders WHERE meal=?", (ident,)).fetchone()[0]
             check(latest == latest_order, "刚有新点单，请返回刷新记录，核对口味后再确认", 409)
         available = {
@@ -743,6 +872,7 @@ def confirm(ident: int, plan: list[Serving], latest_order: Optional[int] = None)
             "UPDATE meals SET opened=0,plan=?,shopping=? WHERE id=?",
             (json.dumps(final), json.dumps(shopping), ident),
         )
+        tables.change(c, request, ident, "closed")
     return dict(shopping=shopping)
 
 

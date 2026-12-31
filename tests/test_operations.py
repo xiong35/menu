@@ -121,7 +121,7 @@ class OperationsTest(unittest.TestCase):
                 self.assertFalse(any(n.startswith("pictures/") for n in archive.namelist()))
                 with closing(sqlite3.connect(":memory:")) as restored:
                     restored.executescript(archive.read("menu.sql").decode())
-                    self.assertEqual(restored.execute("PRAGMA user_version").fetchone()[0],4)
+                    self.assertEqual(restored.execute("PRAGMA user_version").fetchone()[0],5)
                     self.assertEqual(restored.execute("SELECT COUNT(*) FROM sessions").fetchone()[0],0)
                     self.assertEqual(restored.execute("SELECT token FROM meals").fetchone()[0],"demo")
                     self.assertEqual(restored.execute("SELECT COUNT(*) FROM orders").fetchone()[0],1)

@@ -30,6 +30,7 @@ def snapshot(directory, dest, read_data):
         copy.row_factory = sqlite3.Row
         copy.execute("PRAGMA secure_delete=ON")
         copy.execute("DELETE FROM sessions")
+        copy.execute("UPDATE participants SET editor=lower(hex(randomblob(32))), mutation=NULL")
         copy.execute("UPDATE meals SET token=lower(hex(randomblob(24)))")
         copy.execute("UPDATE orders SET proof=lower(hex(randomblob(32)))")
         copy.commit()
