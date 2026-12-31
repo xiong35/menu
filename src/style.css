@@ -734,9 +734,41 @@ button:disabled:has(.waiting) {
 }
 
 /* Admin Views */
+.admin-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+.admin-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: auto;
+  padding: 12px 0 calc(14px + env(safe-area-inset-bottom));
+  font-size: 12px;
+  color: var(--muted);
+}
+.admin-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 5px;
+  color: inherit;
+}
+.admin-footer a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.admin-footer span {
+  border-left: 1px solid var(--stroke-strong);
+  padding-left: 12px;
+  font: 11px/1.1 var(--mono);
+}
 .admin {
   max-width: 860px;
-  padding-bottom: 84px;
+  padding-bottom: 16px;
 }
 
 .admin h2 {

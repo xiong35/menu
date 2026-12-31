@@ -1,3 +1,14 @@
+.admin-shell .restaurant.chef {
+  padding-bottom: 16px;
+}
+@media (max-width: 1099px) {
+  .admin-shell:has(.restaurant.chef) .admin-footer {
+    padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+  [data-skin='pop'] .admin-shell:has(.restaurant.chef .catalog) .admin-footer {
+    padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+}
 .admin .manage-categories {
   margin: -9px 0 0;
   padding: 5px 0;

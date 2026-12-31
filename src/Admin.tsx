@@ -2,10 +2,12 @@ import { useTableFeed } from './useTableFeed'
 import { PageStatus, Progress } from './Feedback'
 import { ThemeAvatar } from './Skin'
 import { useEffect, useState } from 'react'
+import { version } from '../package.json'
 import {
   ArrowLeft,
   Eye,
   EyeOff,
+  Github,
   MoreHorizontal,
   ChevronRight,
   Link2,
@@ -43,6 +45,26 @@ type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 const sections = ['饭局', '菜品', '分类', '采购', '食材', '语录', '更多']
 
 export default function Admin({ say }: { say: Message }) {
+  return (
+    <div className="admin-shell">
+      <Kitchen say={say} />
+      <footer className="admin-footer">
+        <a
+          href="https://github.com/xiong35/menu"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="GitHub 项目 xiong35/menu（新窗口打开）"
+        >
+          <Github size={14} aria-hidden="true" />
+          xiong35/menu
+        </a>
+        <span>v{version}</span>
+      </footer>
+    </div>
+  )
+}
+
+function Kitchen({ say }: { say: Message }) {
   const [pendingOnly, filterShopping] = useState(false)
   const [dishCategory, chooseCategory] = useState(0)
   const [manageDish, more] = useState<Dish>()
