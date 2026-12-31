@@ -197,10 +197,7 @@ function SelectionCount({
 
 function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [tab, setTab] = useState(0)
-  const { data, error, refresh, refreshing, quote, rollQuote } = useGuestMenu(
-    invite,
-    tab,
-  )
+  const { data, error, retry, quote, rollQuote } = useGuestMenu(invite)
   useEffect(() => {
     if (published) {
       // A shared homepage response must never carry a visitor cookie.
@@ -288,8 +285,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       !current &&
       !checkout &&
       !success &&
-      !(skin === 'classic' && filters.searching) &&
-      !error,
+      !(skin === 'classic' && filters.searching),
     skin,
     live.stomp,
   )
@@ -366,8 +362,8 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     return (
       <PageStatus
         label="正在加载菜单"
-        error={refreshing ? '' : error}
-        retry={refresh}
+        error={error}
+        retry={retry}
         home={!!invite}
       />
     )
@@ -481,7 +477,6 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       setCat(0)
       filters.setFacet({ kind: 'all' })
       filters.setSearching(false)
-      refresh()
     } catch (e) {
       setProblem((e as Error).message)
     } finally {
@@ -606,14 +601,6 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
           {meal && !meal.opened && live.saving && (
             <p className="table-status" role="alert">
               点菜已截止，最后的改动可能未同步，请联系大厨确认。
-            </p>
-          )}
-          {tab !== 2 && error && (
-            <p role="alert">
-              {error}{' '}
-              <button className="link" disabled={refreshing} onClick={refresh}>
-                {refreshing ? <Progress>加载中</Progress> : '重新加载'}
-              </button>
             </p>
           )}
 
