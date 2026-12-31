@@ -640,6 +640,8 @@ class MenuTest(unittest.TestCase):
         self.assertFalse(plan(2)[index]["done"])
         self.assertEqual(plan(3)[index]["bought"], 500)
         self.c.post(toggle, json={})
+        self.assertTrue(plan(1)[index]["done"])
+        self.assertEqual(plan(4)[index]["bought"], 1500)
         self.assertTrue(plan(2)[index]["done"])
         self.c.post(toggle, json={})
         self.assertFalse(plan(2)[index]["done"])

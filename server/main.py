@@ -1022,7 +1022,8 @@ def confirm(ident: int, plan: list[Serving], request: Request,
                 row["done"] = old.get("done", False)
             else:
                 # Retain partial purchases across repeated revisions, in canonical units.
-                bought = old["amount"] if old.get("done") else old.get("bought", 0)
+                # A smaller plan can be fully covered with some stock left over.
+                bought = old.get("bought", old["amount"] if old.get("done") else 0)
                 if bought:
                     row["bought"] = bought
                     row["done"] = bought >= amount
