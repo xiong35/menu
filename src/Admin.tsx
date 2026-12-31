@@ -21,6 +21,7 @@ import {
   api,
   ApiError,
   copy,
+  DishDiners,
   when,
   partySize,
   Sheet,
@@ -540,19 +541,24 @@ function Kitchen({ say }: { say: Message }) {
               )}
               <div className="chips">
                 {requests.map((i) => (
-                  <span
+                  <div
                     className={
                       preferences?.byDish.get(i.id)?.conflicts.size
-                        ? 'pill taste-diff'
-                        : 'pill'
+                        ? 'pill dish-request taste-diff'
+                        : 'pill dish-request'
                     }
                     key={i.id}
                   >
-                    {i.name} · {i.count} 单
-                    {preferences?.byDish.get(i.id)?.conflicts.size
-                      ? ' · 口味不同'
-                      : ''}
-                  </span>
+                    <span>
+                      {i.name} · {i.count} 单
+                      {preferences?.byDish.get(i.id)?.conflicts.size
+                        ? ' · 口味不同'
+                        : ''}
+                    </span>
+                    <DishDiners
+                      names={preferences?.byDish.get(i.id)?.requests.map((r) => r.who)}
+                    />
+                  </div>
                 ))}
               </div>
               <MealNotes info={preferences!} />

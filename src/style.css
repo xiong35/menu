@@ -401,9 +401,11 @@ p:empty {
 }
 
 .rank-row {
-  display: flex;
+  --name-indent: 68px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -1252,7 +1254,10 @@ dialog {
   .quote-actions {
     align-self: flex-end;
   }
-  .rank-row,
+  .rank-row {
+    column-gap: 8px;
+    --name-indent: 56px;
+  }
   .row,
   .editline {
     gap: 8px;
@@ -1280,6 +1285,9 @@ dialog {
   }
 }
 @media (max-width: 370px) {
+  .rank-row {
+    --name-indent: 48px;
+  }
   .wrap {
     width: calc(100% - 20px);
   }

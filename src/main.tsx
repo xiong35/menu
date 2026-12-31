@@ -34,6 +34,7 @@ import {
   when,
   partySize,
   copy,
+  DishDiners,
   Sheet,
   type Dish,
   type Message,
@@ -690,6 +691,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
                         </span>
                       </button>
                       {target && renderAction(target, true)}
+                      <DishDiners names={c.aliases} />
                     </div>
                   )
                 })}

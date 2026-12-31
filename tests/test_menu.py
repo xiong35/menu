@@ -224,9 +224,13 @@ class MenuTest(unittest.TestCase):
         for private in ("第二位","不公开的留言","a"*64,"mutation","editor","note","answers"):
             self.assertNotIn(private,public.text)
         self.assertEqual(public.json()["counts"][0]["count"],2)
+        self.assertEqual(public.json()["counts"][0]["aliases"], ["年糕", "汤圆"])
+        self.assertEqual(self.c.get("/api/menu?token="+table["token"]).json()["counts"],
+                         public.json()["counts"])
         self.assertEqual(join("b")["note"], "第二位")
         self.assertTrue(change(items=[], mutation="3"*64, version=1).is_success)
         self.assertEqual(self.c.get(path).json()["counts"][0]["count"],1)
+        self.assertEqual(self.c.get(path).json()["counts"][0]["aliases"], ["汤圆"])
         self.assertEqual(join("b")["items"], [{"id":1,"answers":{}}])
         self.assertEqual(join("a")["items"],[])
         self.assertEqual(self.c.get("/api/admin/meals/"+str(table["id"])).status_code,401)
@@ -411,8 +415,8 @@ class MenuTest(unittest.TestCase):
         self.order("2", name="guest nickname")
         public = self.c.get("/api/menu?token=demo")
         self.assertEqual(public.json()["counts"][0]["count"], 2)
+        self.assertEqual(public.json()["counts"][0]["aliases"], ["匿名客人", "guest nickname"])
         self.assertNotIn("secret note", public.text)
-        self.assertNotIn("guest nickname", public.text)
         self.login()
         orders = self.data()["meals"][0]["orders"]
         self.assertEqual(len(orders), 2)
@@ -807,7 +811,8 @@ class MenuTest(unittest.TestCase):
         self.assertIsNone(self.c.get("/api/menu").json()["meal"])
         self.assertTrue(self.order("a", token=first["token"], items=[{"id": 2}]).is_success)
         public = self.c.get("/api/menu?token=" + first["token"])
-        self.assertNotIn("小王", public.text)
+        self.assertIn("小王", next(d for d in public.json()["counts"] if d["id"] == 1)["aliases"])
+        self.assertNotIn("小王", self.c.get("/api/menu?token="+second["token"]).text)
         self.assertNotIn("我的留言", public.text)
         self.assertEqual(public.json()["total"], 2)
         self.assertEqual(self.c.get("/api/menu?token=" + second["token"]).json()["total"], 1)

@@ -44,17 +44,18 @@ def summary(c, m):
     revision, activity = state(c, m["id"])
     counts = {}
     total = ready = 0
-    # Older, immutable orders each count as one completed selection.
-    for row in c.execute("""SELECT o.items, coalesce(p.ready,1) AS ready FROM orders o
-            LEFT JOIN participants p ON p.order_id=o.id WHERE o.meal=?""", (m["id"],)):
+    # Legacy orders have a name but no participant row.
+    for row in c.execute("""SELECT o.items, coalesce(p.alias,o.name) AS alias, coalesce(p.ready,1) AS ready FROM orders o
+            LEFT JOIN participants p ON p.order_id=o.id WHERE o.meal=? ORDER BY o.id""", (m["id"],)):
         items = json.loads(row["items"])
         if not items:
             continue
         total += 1
         ready += row["ready"]
         for item in items:
-            count = counts.setdefault(item["id"], dict(id=item["id"], name=item["name"], count=0))
+            count = counts.setdefault(item["id"], dict(id=item["id"], name=item["name"], count=0, aliases=[]))
             count["count"] += 1
+            count["aliases"].append(row["alias"] or "匿名客人")
     waiting = c.execute("""SELECT count(*) FROM participants p LEFT JOIN orders o ON p.order_id=o.id
         WHERE p.meal=? AND (o.id IS NULL OR o.items='[]')""", (m["id"],)).fetchone()[0]
     return dict(revision=revision, activity=activity, total=total, participants=total+waiting,

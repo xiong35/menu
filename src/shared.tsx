@@ -55,7 +55,7 @@ export type Catalog = {
 export type GuestData = Catalog & {
   quotes?: string[]
   meal: Omit<Meal, 'id'> | null
-  counts: { id: number; count: number; name: string }[]
+  counts: { id: number; count: number; name: string; aliases: string[] }[]
   total: number
 }
 export type Item = {
@@ -272,6 +272,32 @@ export function Sheet({
     </>
   )
 }
+export function DishDiners({ names }: { names?: string[] }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!names?.length) return null
+  const compact = names.length > 3 || (names.length > 1 && names.join('、').length > 24)
+  const preview = names[0].length > 10 || names.length === 2 ? 1 : 2
+  const shown = compact && !expanded ? names.slice(0, preview) : names
+  const list = shown.map((name, i) => (
+    <span key={i}>
+      {i > 0 && '、'}
+      <bdi>{name}</bdi>
+    </span>
+  ))
+  if (!compact) return <span className="dish-diners">{list}</span>
+  return (
+    <button
+      type="button"
+      className="dish-diners"
+      aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}
+    >
+      <span>{list}</span>
+      <span>{expanded ? '收起' : `查看全部 ${names.length} 人`}</span>
+    </button>
+  )
+}
+
 export function OrderView({
   r,
   children,

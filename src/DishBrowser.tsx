@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { Art } from './Art'
-import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
+import { Sheet, type Dish, type Catalog } from './shared'
 import { useSkin } from './Skin'
 
 const padNumber = (n: number) => String(n).padStart(2, '0')
@@ -340,7 +340,7 @@ export function DishBrowser({
   tossed,
   chef = false,
 }: Catalog & {
-  counts: GuestData['counts']
+  counts: { id: number; count: number }[]
   filters: ReturnType<typeof useDishFilters>
   selection: (id: number) => string | undefined
   renderAction: (dish: Dish) => ReactNode

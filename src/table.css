@@ -88,3 +88,38 @@ dialog footer.table-actions {
   color: var(--ink);
   font-weight: 500;
 }
+.meal-card .pill.dish-request {
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  gap: 0;
+  white-space: normal;
+}
+.rank-row .dish-diners {
+  grid-column: 2 / -1;
+  margin-left: var(--name-indent);
+  justify-self: start;
+}
+.rank-row .dish-diners,
+.chips .pill.dish-request .dish-diners {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.dish-diners > span:last-child {
+  display: inline-block;
+  margin-left: 5px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
