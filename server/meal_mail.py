@@ -18,20 +18,27 @@ def migrate(c):
         # Keep the old log for reference. Only actually pending jobs should survive the upgrade.
         for row in c.execute("""SELECT DISTINCT o.meal FROM order_notifications n
                 JOIN orders o ON o.id=n.order_id WHERE n.status='queued'"""):
-            schedule(c, row["meal"], True)
+            schedule(c, row["meal"], True, has_items=False)
 
 
-def orders(c, meal):
-    return c.execute("""SELECT id,name,note,items FROM orders
-        WHERE meal=? AND items!='[]' ORDER BY id""", (meal,)).fetchall()
+def selection_changed(old, items, previous, note):
+    """Compare only the editing guest's already decoded choices, ignoring order and nickname."""
+    if len(old) != len(items):
+        return True
+    if not items:
+        return False
+    if not previous or previous["note"] != note:
+        return True
+    for item in items:
+        before = old.get(item["id"])
+        if not before or before["name"] != item["name"] or before["choices"] != item["choices"]:
+            return True
+    return False
 
 
 def fingerprint(rows):
     # Ignore readiness, nicknames, dish ordering and kitchen-only recipe changes.
-    content = []
-    for row in rows:
-        dishes = sorted((i["id"], i["name"], i["choices"]) for i in json.loads(row["items"]))
-        content.append((row["id"], row["note"], dishes))
+    content = [(r["id"], r["note"], sorted(r["items"])) for r in rows]
     return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -41,54 +48,77 @@ def joined(c, meal):
         WHERE meal=? AND status='queued' AND all_ready=1""", (time() + IDLE_SECONDS, meal))
 
 
-def schedule(c, meal, enabled):
-    rows = orders(c, meal)
-    if not rows:
-        # Cancel unsent changes without forgetting the last delivered menu.
-        c.execute("DELETE FROM notifications WHERE meal=? AND sent IS NULL", (meal,))
-        c.execute("UPDATE notifications SET status='sent',fingerprint=sent WHERE meal=?", (meal,))
+def cancel(c, meal):
+    # Cancel unsent changes without forgetting the last delivered menu.
+    c.execute("DELETE FROM notifications WHERE meal=? AND sent IS NULL", (meal,))
+    c.execute("UPDATE notifications SET status='sent',fingerprint=sent WHERE meal=?", (meal,))
+
+
+def schedule(c, meal, enabled, *, changed=True, has_items=True):
+    if not enabled:
         return
+    if not has_items and not c.execute(
+        "SELECT 1 FROM orders WHERE meal=? AND items!='[]' LIMIT 1", (meal,)
+    ).fetchone():
+        cancel(c, meal)
+        return
+
     ready = not c.execute("SELECT 1 FROM participants WHERE meal=? AND ready=0 LIMIT 1",
                           (meal,)).fetchone()
-    key = fingerprint(rows)
-    old = c.execute("SELECT * FROM notifications WHERE meal=?", (meal,)).fetchone()
-    if old and old["fingerprint"] == key:
-        # A retry, rename or repeat click must not postpone the deadline or reset backoff.
-        if old["status"] == "queued":
-            if old["all_ready"] != ready:
-                due = time() if ready else time() + IDLE_SECONDS
-                c.execute("UPDATE notifications SET all_ready=?,due=? WHERE meal=?", (ready, due, meal))
-            return
-        if not (old["status"] == "off" and enabled and ready and not old["all_ready"]):
-            return
     due = time() + (0 if ready else IDLE_SECONDS)
-    status = "queued" if enabled else "off"
-    if old and old["sent"] == key:
-        status = "sent"
-    c.execute("""INSERT INTO notifications(meal,status,due,fingerprint,all_ready) VALUES(?,?,?,?,?)
-        ON CONFLICT(meal) DO UPDATE SET status=excluded.status,due=excluded.due,
-            fingerprint=excluded.fingerprint,all_ready=excluded.all_ready,attempts=0""",
-        (meal, status, due, key, ready))
+    if not changed:
+        # A readiness toggle can expedite or defer a pending job, not reset its retries.
+        updated = c.execute("""UPDATE notifications SET all_ready=?, due=?
+            WHERE meal=? AND status='queued' AND all_ready!=?""", (ready, due, meal, ready))
+        if updated.rowcount or not ready:
+            return
+        # A draft may predate SMTP configuration. Only its first confirmation starts a job.
+        if c.execute("SELECT 1 FROM notifications WHERE meal=? AND status!='off'", (meal,)).fetchone():
+            return
+
+    # An empty fingerprint marks a snapshot that has not yet been evaluated by the worker.
+    c.execute("""INSERT INTO notifications(meal,status,due,fingerprint,all_ready) VALUES(?,'queued',?,'',?)
+        ON CONFLICT(meal) DO UPDATE SET status='queued',due=excluded.due,
+            fingerprint='',all_ready=excluded.all_ready,attempts=0""", (meal, due, ready))
 
 
 def pending(c):
-    job = c.execute("""SELECT n.*,m.title,m.starts FROM notifications n JOIN meals m ON m.id=n.meal
+    job = c.execute("""SELECT n.*,m.title,m.starts,t.revision FROM notifications n
+        JOIN meals m ON m.id=n.meal LEFT JOIN table_state t ON t.meal=n.meal
         WHERE n.status='queued' AND n.due<=? ORDER BY n.due LIMIT 1""", (time(),)).fetchone()
     if job:
-        return dict(job, orders=orders(c, job["meal"]))
+        rows = c.execute("""SELECT id,name,note,items FROM orders
+            WHERE meal=? AND items!='[]' ORDER BY id""", (job["meal"],)).fetchall()
+        return dict(job, orders=rows)
+
+
+def prepare(job):
+    # Run after releasing the read transaction. Decode once for both deduplication and the email.
+    for index, row in enumerate(job["orders"]):
+        items = [(i["id"], i["name"], i["choices"]) for i in json.loads(row["items"])]
+        job["orders"][index] = dict(row, items=items)
+    job["fingerprint"] = fingerprint(job["orders"])
+    return job["fingerprint"] != job["sent"]
 
 
 def complete(c, job, success):
-    # SMTP runs outside the transaction. A concurrent edit must retain its own deadline.
-    if success:
-        c.execute("""UPDATE notifications SET sent=?,
-            status=CASE WHEN fingerprint=? THEN 'sent' ELSE 'queued' END
-            WHERE meal=? AND EXISTS (SELECT 1 FROM orders o WHERE o.meal=notifications.meal AND o.items!='[]')""", (job["fingerprint"], job["fingerprint"], job["meal"]))
+    # SMTP runs outside the transaction. Even jobs with the same deadline can be different.
+    key, meal = job["fingerprint"], job["meal"]
+    state = c.execute("SELECT revision FROM table_state WHERE meal=?", (meal,)).fetchone()
+    if (state[0] if state else None) != job["revision"]:
+        if success and job["orders"]:
+            # Remember what was delivered, leaving the newer job's deadline and status intact.
+            c.execute("UPDATE notifications SET sent=? WHERE meal=?", (key, meal))
+        return
+    if not job["orders"]:
+        cancel(c, meal)
+    elif success:
+        c.execute("UPDATE notifications SET sent=?,fingerprint=?,status='sent' WHERE meal=?",
+                  (key, key, meal))
     else:
         status = "failed" if job["attempts"] >= 4 else "queued"
-        c.execute("""UPDATE notifications SET status=?,attempts=attempts+1,due=?
-            WHERE meal=? AND fingerprint=? AND due=? AND status='queued'""",
-            (status, time() + 30 * 3 ** job["attempts"], job["meal"], job["fingerprint"], job["due"]))
+        c.execute("""UPDATE notifications SET status=?,attempts=attempts+1,due=?,fingerprint=?
+            WHERE meal=?""", (status, time() + 30 * 3 ** job["attempts"], key, meal))
 
 
 def summary(job, origin):
@@ -96,9 +126,9 @@ def summary(job, origin):
     notes = []
     for order in job["orders"]:
         name = order["name"] or "匿名客人"
-        for item in json.loads(order["items"]):
-            _, diners = dishes.setdefault(item["id"], (item["name"], []))
-            choices = "；".join(item["choices"])
+        for dish_id, dish_name, answers in order["items"]:
+            _, diners = dishes.setdefault(dish_id, (dish_name, []))
+            choices = "；".join(answers)
             diners.append(f"{name}（{choices}）" if choices else name)
         if order["note"]:
             notes.append(f"{name}：{order['note']}")

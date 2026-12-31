@@ -82,6 +82,7 @@ class PantryTests(unittest.TestCase):
         d["ingredients"].append({"name": "玉米", "unit": "根"})
         self.assertEqual(self.c.post("/api/admin/dishes/1", json=d).status_code, 400)
 
+    @patch.object(main, "MAIL", True)
     def test_export_zip(self):
         raw = b"RIFF1234WEBPtest"
         name = "1" * 32 + ".webp"

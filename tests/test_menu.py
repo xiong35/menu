@@ -219,6 +219,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.c.get("/api/admin/meals/"+str(table["id"])).status_code,401)
 
     @patch.object(main.limits, "clock", return_value=100)
+    @patch.object(main, "MAIL", True)
     def test_shared_confirmation_guards_edits_and_closure(self, clock):
         self.login()
         path = "/api/tables/demo"
@@ -264,6 +265,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.c.post("/api/login", json={"password": ""}).status_code, 429)
 
     @patch.object(main.limits, "clock", return_value=100)
+    @patch.object(main, "MAIL", True)
     def test_opening_limits_cover_both_paths_but_not_retries(self, clock):
         def create(i):
             return self.c.post("/api/tables" if i % 2 else "/api/orders", json=dict(
@@ -298,6 +300,7 @@ class MenuTest(unittest.TestCase):
         self.assertTrue(join(0).is_success)
 
     @patch.object(main.limits, "clock", return_value=100)
+    @patch.object(main, "MAIL", True)
     def test_selection_rename_and_ready_are_per_member(self, clock):
         path = "/api/tables/demo"
         for who in ("a", "b"):
@@ -584,6 +587,62 @@ class MenuTest(unittest.TestCase):
             editor=who*64, version=version, mutation=f"{version:064x}",
             alias=who, items=dishes, ready=ready, note=note)).raise_for_status()
 
+    def test_disabled_mail_skips_all_queue_work(self):
+        self.assertFalse(main.MAIL)
+        with patch.object(main.meal_mail, "fingerprint") as digest, \
+                patch.object(main.meal_mail, "pending") as pending, \
+                patch.object(main.meal_mail, "joined") as joined, \
+                patch.object(main.meal_mail, "selection_changed") as changed:
+            self.join_diner("a")
+            self.pick_dishes("a", 0, [{"id": 1}], True)
+            self.order().raise_for_status()
+            self.c.post("/api/orders", json={"proof": "b"*64, "items": [{"id": 2}]}).raise_for_status()
+            main.mail_tick()
+            for operation in (digest, pending, joined, changed):
+                operation.assert_not_called()
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT count(*) FROM orders").fetchone()[0], 3)
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    @patch.object(main, "deliver")
+    def test_mail_fingerprint_only_when_due_and_reordering_preserves_deadline(self, send, clock):
+        self.join_diner("a")
+        items = [{"id": 1}, {"id": 2}]
+        with patch.object(main.meal_mail, "fingerprint", wraps=main.meal_mail.fingerprint) as digest:
+            self.pick_dishes("a", 0, items)
+            clock.return_value += 899
+            self.pick_dishes("a", 1, items[::-1])
+            main.mail_tick()
+            digest.assert_not_called()
+            clock.return_value += 1
+            main.mail_tick()
+            digest.assert_called_once()
+            send.assert_called_once()
+            self.pick_dishes("a", 2, [{"id": 1}])
+            self.pick_dishes("a", 3, items, True)
+            digest.assert_called_once()
+            main.mail_tick()
+            self.assertEqual(digest.call_count, 2)
+            send.assert_called_once()
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    def test_concurrent_mail_edit_with_same_deadline_rejects_stale_result(self, clock):
+        self.join_diner("a")
+        self.join_diner("b")
+        self.pick_dishes("a", 0, [{"id": 1}], True)
+        clock.return_value += 900
+        def finish_during_delivery(job):
+            self.pick_dishes("b", 0, [{"id": 2}], True)
+        with patch.object(main, "deliver", side_effect=finish_during_delivery):
+            main.mail_tick()
+        with patch.object(main, "deliver") as send:
+            main.mail_tick()
+            send.assert_called_once()
+            self.assertEqual(len(send.call_args.args[0]["orders"]), 2)
+
     @patch.object(main, "MAIL", True)
     @patch.object(main.meal_mail, "time", return_value=100)
     @patch.object(main.smtplib, "SMTP_SSL")
@@ -675,16 +734,17 @@ class MenuTest(unittest.TestCase):
 
     @patch.object(main.meal_mail, "time", return_value=100)
     @patch.object(main, "deliver", side_effect=OSError)
+    @patch.object(main, "MAIL", True)
     def test_mail_stops_after_five_attempts(self, send, clock):
         self.login()
-        with patch.object(main, "MAIL", True):
-            self.order().raise_for_status()
+        self.order().raise_for_status()
         for delay in (0, 30, 90, 270, 810, 10000):
             clock.return_value += delay
             main.mail_tick()
         self.assertEqual(send.call_count, 5)
         self.assertEqual(self.data()["meals"][0]["mailStatus"], "failed")
 
+    @patch.object(main, "MAIL", True)
     def test_existing_mail_migrates_only_pending_tables_once(self):
         self.order("a").raise_for_status()
         self.order("b").raise_for_status()
@@ -702,10 +762,10 @@ class MenuTest(unittest.TestCase):
             send.assert_called_once()
             self.assertEqual(len(send.call_args.args[0]["orders"]), 2)
 
+    @patch.object(main, "MAIL", True)
     def test_notification_retried_after_commit(self):
         self.login()
-        with patch.object(main, "MAIL", True):
-            self.assertEqual(self.order().status_code, 200)
+        self.assertEqual(self.order().status_code, 200)
         with patch.object(main, "deliver", side_effect=OSError):
             main.mail_tick()
         self.assertEqual(self.data()["meals"][0]["mailStatus"], "queued")
@@ -753,6 +813,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.data()["meals"][1]["guests"], 6)
         self.assertEqual(self.c.post("/api/admin/meals/0", json=m).status_code, 400)
 
+    @patch.object(main, "MAIL", True)
     def test_invitation_retry_after_closing_is_scoped_to_one_meal(self):
         self.login()
         first = self.order("a").json()
@@ -770,6 +831,7 @@ class MenuTest(unittest.TestCase):
         with main.db() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 2)
 
+    @patch.object(main, "MAIL", True)
     def test_direct_order_atomic_retry(self):
         from concurrent.futures import ThreadPoolExecutor
 

@@ -131,12 +131,15 @@ def deliver(row):
 
 
 def mail_tick():
+    if not MAIL:
+        return
     with db() as c:
         job = meal_mail.pending(c)
     if not job:
         return
     try:
-        deliver(job)
+        if job["orders"] and meal_mail.prepare(job):
+            deliver(job)
         success = True
     except Exception:
         success = False
@@ -422,7 +425,8 @@ def create_table(order, request, ready):
             member = tables.join(c, meal_id, digest(order.editor), order.name, ident, ready)
             if not order.name:
                 c.execute("UPDATE orders SET name=? WHERE id=?", (member["alias"], ident))
-        meal_mail.schedule(c, meal_id, MAIL)
+        if items:
+            meal_mail.schedule(c, meal_id, MAIL)
         tables.change(c, request, meal_id, "created")
         return dict(id=ident, duplicate=False, token=token, title=title)
 
@@ -524,7 +528,8 @@ def join_table(token: str, request: Request, identity: JoinTable):
             tables.require_seat(c, m["id"])
             limits.joining(request)
             member = tables.join(c, m["id"], key, identity.alias)
-            meal_mail.joined(c, m["id"])
+            if MAIL:
+                meal_mail.joined(c, m["id"])
             tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
         return tables.private(c, member)
 
@@ -558,7 +563,10 @@ def edit_selection(token: str, request: Request, edit: OwnSelection):
         c.execute("""UPDATE participants SET order_id=?, alias=?, ready=?, version=version+1,
                      mutation=? WHERE id=?""",
                   (order_id, edit.alias, edit.ready, edit.mutation, member["id"]))
-        meal_mail.schedule(c, room, MAIL)
+        if MAIL:
+            changed = meal_mail.selection_changed(old, items, previous, edit.note)
+            if changed or member["ready"] != edit.ready:
+                meal_mail.schedule(c, room, MAIL, changed=changed, has_items=bool(items))
         event = dict(actor=member["id"], alias=edit.alias, version=edit.version + 1)
         if added:
             event["added"] = [i["id"] for i in added]
@@ -646,8 +654,11 @@ def fill_meal(c, m, live):
         (m["id"],),
     )
     m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
-    notification = c.execute("SELECT status FROM notifications WHERE meal=?", (m["id"],)).fetchone()
-    m["mailStatus"] = notification["status"] if notification and m["orders"] else None
+    m["mailStatus"] = None
+    if MAIL and m["orders"]:
+        notification = c.execute("SELECT status FROM notifications WHERE meal=?", (m["id"],)).fetchone()
+        if notification:
+            m["mailStatus"] = notification["status"]
 
 
 def business_data(c, live=False):
