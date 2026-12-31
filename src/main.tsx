@@ -1,3 +1,4 @@
+import { ToastStack, useToasts, type Announce } from './Toasts'
 import { published } from './endpoints'
 import { createRoot } from 'react-dom/client'
 import {
@@ -89,13 +90,7 @@ function shortAnswers(item: Pick) {
 }
 
 function App() {
-  const [tip, setTip] = useState('')
-  const timer = useRef(0)
-  function say(s: string) {
-    setTip(s)
-    clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setTip(''), 2800)
-  }
+  const { toasts, say, announce } = useToasts()
   return (
     <SkinProvider say={say}>
       {location.pathname === '/admin' ? (
@@ -103,28 +98,24 @@ function App() {
           <Admin say={say} />
         </Suspense>
       ) : (
-        <Menu say={say} />
+        <Menu say={say} announce={announce} />
       )}
-      <div id="toast" role="status" className={tip ? 'visible' : ''}>
-        {tip}
-      </div>
+      <ToastStack items={toasts} />
     </SkinProvider>
   )
 }
 
-function InviteActions({ token }: { token: string }) {
-  const [feedback, setFeedback] = useState('')
+function InviteActions({ token, say }: { token: string; say: Message }) {
   const path = '/i/' + encodeURIComponent(token)
   return (
     <div className="invite-actions">
       <button
         className="soft"
         onClick={() =>
-          copy(location.origin + path, () => setFeedback('链接已复制'))
+          copy(location.origin + path, () => say('邀请链接已复制'))
         }
       >
-        <Link2 size={16} />{' '}
-        <span role="status">{feedback || '复制邀请链接'}</span>
+        <Link2 size={16} /> 复制邀请链接
       </button>
       <a className="primary" href={path}>
         进入饭局 <ArrowRight size={16} />
@@ -217,7 +208,7 @@ function SelectionCount({
   )
 }
 
-function Menu({ say }: { say: Message }) {
+function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [tab, setTab] = useState(0)
   const { data, error, refresh, refreshing, quote, rollQuote } = useGuestMenu(
     invite,
@@ -271,6 +262,8 @@ function Menu({ say }: { say: Message }) {
     invite,
     data?.dishes,
     !!data?.meal && tab !== 2,
+    tab !== 0 || !!current || checkout || !!success,
+    announce,
   )
   const { mine, table, selection: personal, change } = live
   const cart = invite ? personal?.items || [] : draft.items
@@ -729,7 +722,7 @@ function Menu({ say }: { say: Message }) {
               )}
               {orders.map((r) => (
                 <OrderView key={r.id} r={r}>
-                  {r.invite && <InviteActions token={r.invite} />}
+                  {r.invite && <InviteActions token={r.invite} say={say} />}
                 </OrderView>
               ))}
               {!!orders.length && (
@@ -995,7 +988,7 @@ function Menu({ say }: { say: Message }) {
             </span>
             <h2>{opening ? '已开桌，一起选菜吧' : '已为你开好一桌'}</h2>
             <p>{success.title} · 发邀请链接给朋友，就能一起点菜。</p>
-            <InviteActions token={success.token} />
+            <InviteActions token={success.token} say={say} />
             <button
               type="button"
               className="link"

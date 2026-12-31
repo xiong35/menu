@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Dish } from './shared'
 import { guestAlias, rememberGuestAlias, proof, type Pick } from './guestOrders'
 import { useTableFeed } from './useTableFeed'
+import type { Announce } from './Toasts'
 
 type Choices = { alias: string; note: string; items: Pick[]; ready: boolean }
 type Mine = Choices & {
@@ -31,6 +32,8 @@ export function useCollaboration(
   token: string,
   dishes: Dish[] | undefined,
   active: boolean,
+  muted: boolean,
+  announce: Announce,
 ) {
   const path = 'tables/' + encodeURIComponent(token)
   const draftKey = key(token) + ':draft'
@@ -46,6 +49,9 @@ export function useCollaboration(
   const timer = useRef(0)
   const retry = useRef(0)
   const joining = useRef(false)
+  useEffect(() => {
+    if (muted || !active) announce(null)
+  }, [muted, active, announce])
   const table = useTableFeed(active ? token : '', (summary) => {
     const event = summary.activity
     if (event?.actor && event.actor === latest.current?.id) {
@@ -57,7 +63,7 @@ export function useCollaboration(
         setConflict(true)
         setError('另一页面已修改你的点菜单')
       }
-    }
+    } else if (!muted && (latest.current || !event?.actor)) announce(summary)
   })
   const opened = table?.meal.opened
   function remember(value?: Pending) {
