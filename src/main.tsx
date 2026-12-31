@@ -1,4 +1,5 @@
 import { ToastStack, useToasts, type Announce } from './Toasts'
+import { InviteActions, OrderHistory } from './OrderHistory'
 import { published } from './endpoints'
 import { createRoot } from 'react-dom/client'
 import {
@@ -32,7 +33,6 @@ import {
   partySize,
   copy,
   Sheet,
-  OrderView,
   type Dish,
   type Message,
 } from './shared'
@@ -102,25 +102,6 @@ function App() {
       )}
       <ToastStack items={toasts} />
     </SkinProvider>
-  )
-}
-
-function InviteActions({ token, say }: { token: string; say: Message }) {
-  const path = '/i/' + encodeURIComponent(token)
-  return (
-    <div className="invite-actions">
-      <button
-        className="soft"
-        onClick={() =>
-          copy(location.origin + path, () => say('邀请链接已复制'))
-        }
-      >
-        <Link2 size={16} /> 复制邀请链接
-      </button>
-      <a className="primary" href={path}>
-        进入饭局 <ArrowRight size={16} />
-      </a>
-    </div>
   )
 }
 
@@ -720,11 +701,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
                   记录仅保存在此浏览器，换设备后无法查看。
                 </p>
               )}
-              {orders.map((r) => (
-                <OrderView key={r.id} r={r}>
-                  {r.invite && <InviteActions token={r.invite} say={say} />}
-                </OrderView>
-              ))}
+              {!!orders.length && <OrderHistory orders={orders} say={say} />}
               {!!orders.length && (
                 <button
                   type="button"

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import {
+  groupReceipts,
   guestAlias,
   guestCart,
   loadReceipts,
@@ -25,6 +26,18 @@ const items = [
 ]
 const order = { items, name: '', note: '晚一点到' }
 const table = { title: '12月29日 11:30', token: 'table-one' }
+
+test('按邀请链接归并同桌记录，保留顺序，不合并同名饭局或无链接记录', () => {
+  const records = ['a', 'b', 'a', undefined, undefined].map((invite, id) => ({
+    id, invite, meal: '周末家宴',
+  }))
+  assert.deepEqual(groupReceipts(records), [
+    [records[0], records[2]],
+    [records[1]],
+    [records[3]],
+    [records[4]],
+  ])
+})
 
 test('从上架菜品的有效食材分配一次昵称，换桌、换菜单和手动改名后仍记住', () => {
   const dishes = [

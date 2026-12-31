@@ -466,6 +466,30 @@ def open_table(order: OpenTable, request: Request):
     return create_table(order, request, False)
 
 
+class ReceiptMeals(Model):
+    tokens: list[str] = Field(min_length=1, max_length=80)
+
+
+@app.post("/api/receipt-meals")
+def receipt_meals(history: ReceiptMeals):
+    # One read for the local receipt list. Never join a table or return its orders.
+    tokens = set(history.tokens)
+    placeholders = ",".join("?" for _ in tokens)
+    now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%dT%H:%M")
+    with db() as c:
+        rows = c.execute(
+            f"""SELECT token,title,starts,opened FROM meals
+                WHERE token IN ({placeholders}) AND (token!='demo' OR ?)""",
+            (*tokens, DEMO),
+        )
+        return [
+            dict(token=row["token"], title=row["title"],
+                 state="closed" if not row["opened"] else
+                       "past" if row["starts"] and row["starts"] <= now else "open")
+            for row in rows
+        ]
+
+
 @app.get("/api/tables/{token}")
 def table_summary(token: str):
     with db() as c:

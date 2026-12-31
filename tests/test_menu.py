@@ -131,6 +131,24 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(missing.status_code, 404)
         self.assertNotIn("immutable", missing.headers.get("cache-control", ""))
 
+    def test_receipt_meals(self):
+        with main.db(True) as c:
+            c.executemany(
+                "INSERT INTO meals(token,title,starts,guests,opened) VALUES(?,?,?,4,?)",
+                [("past", "旧饭局", "2000-01-01T12:00", 1),
+                 ("later", "新饭局", "2099-01-01T12:00", 0),
+                 ("pending", "待定", "", 1)],
+            )
+        path = "/api/receipt-meals"
+        tokens = ["past", "later", "pending", "past", "missing"]
+        self.assertCountEqual(self.c.post(path, json={"tokens": tokens}).json(), [
+            dict(token="past", title="旧饭局", state="past"),
+            dict(token="later", title="新饭局", state="closed"),
+            dict(token="pending", title="待定", state="open"),
+        ])
+        self.assertEqual(self.c.get("/api/tables/pending").json()["participants"], 0)
+        self.assertEqual(self.c.post(path, json={"tokens": ["past"] * 81}).status_code, 422)
+
     def test_same_nickname_for_table_and_kitchen(self):
         for path, digit in [("/api/orders", "1"), ("/api/tables", "2")]:
             start = {"proof":digit*64, "editor":"a"*64, "items":[{"id":1}],

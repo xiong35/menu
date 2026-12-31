@@ -1322,8 +1322,3 @@ dialog {
   white-space: nowrap;
   text-decoration: none;
 }
-.order .invite-actions {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}

@@ -97,6 +97,17 @@ export function loadReceipts() {
   return load<Receipt[]>(historyKey, [])
 }
 
+export function groupReceipts(orders: Receipt[]) {
+  const groups = new Map<string, Receipt[]>()
+  for (const order of orders) {
+    const key = order.invite || 'order:' + order.id
+    const group = groups.get(key)
+    if (group) group.push(order)
+    else groups.set(key, [order])
+  }
+  return [...groups.values()]
+}
+
 export function saveReceipts(orders: Receipt[]) {
   return save(historyKey, orders)
 }
