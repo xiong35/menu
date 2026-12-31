@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react'
 
-const preview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-  ? new URLSearchParams(location.search).get('egg')
-  : null
+const preview = new URLSearchParams(location.search).get('egg')
 const demo = preview === 'doupi' || preview === 'roach' ? preview : null
 
 export function useMenuSurprises(enabled: boolean, skin: string) {
@@ -15,6 +13,18 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
     el.setAttribute('aria-hidden', 'true')
     return el
   })
+  // Pausing the visitor (e.g. opening a dish) must not restart photo timers.
+  const [restoreTimers] = useState(() => new Set<number>())
+  useEffect(() => {
+    return () => {
+      if (!restoreTimers.size) return
+      restoreTimers.forEach((timer) => clearTimeout(timer))
+      restoreTimers.clear()
+      pins.replaceChildren()
+      setTossed(new Set())
+    }
+  }, [skin, pins, restoreTimers])
+
   useEffect(() => {
     if (!enabled) return
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -34,8 +44,8 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
           ? 1
           : 3
         : first
-          ? 12 + Math.random() * 12
-          : 50 + Math.random() * 40
+          ? 5 + Math.random() * 5
+          : 20 + Math.random() * 10
       timer = window.setTimeout(play, seconds * 1000)
     }
 
@@ -59,6 +69,17 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
             if (!pins.isConnected) document.body.append(pins)
             pins.append(dish)
             setTossed((previous) => new Set(previous).add(key))
+            const timer = window.setTimeout(() => {
+              restoreTimers.delete(timer)
+              dish.remove()
+              if (!pins.childElementCount) pins.remove()
+              setTossed((previous) => {
+                const next = new Set(previous)
+                next.delete(key)
+                return next
+              })
+            }, 20_000)
+            restoreTimers.add(timer)
           })
       } catch {
         // A missing optional asset must not interrupt ordering.
@@ -81,6 +102,6 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
       document.removeEventListener('visibilitychange', restart)
       motion.removeEventListener('change', restart)
     }
-  }, [enabled, skin, pins])
+  }, [enabled, skin, pins, restoreTimers])
   return tossed
 }
