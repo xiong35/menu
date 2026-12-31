@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import guest_payload, pantry, quotes, storage, tables
+from . import guest_payload, meal_mail, pantry, quotes, storage, tables
 from .bundle import download_archive
 from .operations import Operations, local_control
 from .paths import ROOT
@@ -84,8 +84,6 @@ def init():
         CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, meal INTEGER, proof TEXT,
           name TEXT, note TEXT, items TEXT, updated INTEGER, UNIQUE(meal,proof));
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER);
-        CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, order_id INTEGER,
-          status TEXT, attempts INTEGER DEFAULT 0, due INTEGER);
         CREATE TABLE IF NOT EXISTS quotes(id INTEGER PRIMARY KEY AUTOINCREMENT,
           text TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         """
@@ -107,18 +105,21 @@ def init():
         if c.execute("PRAGMA user_version").fetchone()[0] == 4:
             tables.migrate(c)
             c.execute("PRAGMA user_version=5")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 5:
+            # executescript may have committed the original BEGIN before running DDL.
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            meal_mail.migrate(c)
+            c.execute("PRAGMA user_version=6")
 
 
 def deliver(row):
     msg = EmailMessage()
     msg["From"] = os.getenv("MAIL_FROM") or os.environ["SMTP_USER"]
     msg["To"] = os.environ["MAIL_TO"]
-    msg["Subject"] = f"熊猫大酒楼 · 收到点菜单 #{row['order_id']}"
-    lines = [row["title"], row["starts"].replace("T", " ") or "时间待定", row["name"] or "匿名客人"]
-    for item in json.loads(row["items"]):
-        lines.append(item["name"] + "  " + "；".join(item["choices"]))
-    lines.append(row["note"])
-    msg.set_content("\n".join(lines))
+    title = " ".join(row["title"].splitlines())
+    msg["Subject"] = f"熊猫大酒楼 · {title} · 点菜汇总 #{row['meal']}"
+    msg.set_content(meal_mail.summary(row, ORIGIN))
     with smtplib.SMTP_SSL(
         os.environ["SMTP_HOST"],
         int(os.getenv("SMTP_PORT", "465")),
@@ -131,23 +132,16 @@ def deliver(row):
 
 def mail_tick():
     with db() as c:
-        row = c.execute(
-            """SELECT n.*,o.items,o.name,o.note,m.title,m.starts FROM notifications n
-            JOIN orders o ON n.order_id=o.id JOIN meals m ON o.meal=m.id
-            WHERE n.status='queued' AND n.due<=? ORDER BY n.id LIMIT 1""",
-            (time.time(),),
-        ).fetchone()
-    if row:
-        try:
-            deliver(row)
-            status = "sent"
-        except Exception:
-            status = "failed" if row["attempts"] >= 4 else "queued"
-        with db(True) as c:
-            c.execute(
-                "UPDATE notifications SET status=?,attempts=attempts+1,due=? WHERE id=?",
-                (status, time.time() + 30 * 3 ** row["attempts"], row["id"]),
-            )
+        job = meal_mail.pending(c)
+    if not job:
+        return
+    try:
+        deliver(job)
+        success = True
+    except Exception:
+        success = False
+    with db(True) as c:
+        meal_mail.complete(c, job, success)
 
 
 def worker(stop):
@@ -386,17 +380,11 @@ def order_items(c, picks: list[Pick]):
     return [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in picks]
 
 
-def record_order(c, meal_id, order: Order, items, proof, placed, notify=True):
-    ident = c.execute(
+def record_order(c, meal_id, order: Order, items, proof, placed):
+    return c.execute(
         "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
         (meal_id, proof, order.name, order.note, json.dumps(items), placed),
     ).lastrowid
-    if notify:
-        c.execute(
-            "INSERT INTO notifications(order_id,status,due) VALUES(?,?,0)",
-            (ident, "queued" if MAIL else "off"),
-        )
-    return ident
 
 
 class StartOrder(Order):
@@ -429,11 +417,12 @@ def create_table(order, request, ready):
         meal_id = c.execute(
             "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)", (token, title)
         ).lastrowid
-        ident = record_order(c, meal_id, order, items, proof, placed, notify=ready)
+        ident = record_order(c, meal_id, order, items, proof, placed)
         if order.editor:
             member = tables.join(c, meal_id, digest(order.editor), order.name, ident, ready)
             if not order.name:
                 c.execute("UPDATE orders SET name=? WHERE id=?", (member["alias"], ident))
+        meal_mail.schedule(c, meal_id, MAIL)
         tables.change(c, request, meal_id, "created")
         return dict(id=ident, duplicate=False, token=token, title=title)
 
@@ -454,6 +443,7 @@ def submit(token: str, order: Order, request: Request):
         items = order_items(c, order.items)
         limits.joining(request)
         ident = record_order(c, meal["id"], order, items, proof, int(time.time()))
+        meal_mail.schedule(c, meal["id"], MAIL)
         tables.change(c, request, meal["id"], "selection")
         return dict(id=ident, duplicate=False)
 
@@ -534,6 +524,7 @@ def join_table(token: str, request: Request, identity: JoinTable):
             tables.require_seat(c, m["id"])
             limits.joining(request)
             member = tables.join(c, m["id"], key, identity.alias)
+            meal_mail.joined(c, m["id"])
             tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
         return tables.private(c, member)
 
@@ -567,12 +558,7 @@ def edit_selection(token: str, request: Request, edit: OwnSelection):
         c.execute("""UPDATE participants SET order_id=?, alias=?, ready=?, version=version+1,
                      mutation=? WHERE id=?""",
                   (order_id, edit.alias, edit.ready, edit.mutation, member["id"]))
-        if edit.ready:
-            c.execute("""INSERT INTO notifications(order_id,status,due)
-                SELECT ?,?,0 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE order_id=?)""",
-                      (order_id, "queued" if MAIL else "off", order_id))
-        elif not items:
-            c.execute("DELETE FROM notifications WHERE order_id=? AND status='queued'", (order_id,))
+        meal_mail.schedule(c, room, MAIL)
         event = dict(actor=member["id"], alias=edit.alias, version=edit.version + 1)
         if added:
             event["added"] = [i["id"] for i in added]
@@ -655,11 +641,13 @@ def fill_meal(c, m, live):
     m["plan"] = json.loads(m["plan"] or "[]")
     m["shopping"] = json.loads(m["shopping"])
     rows = c.execute(
-        """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
-        LEFT JOIN notifications n ON o.id=n.order_id WHERE o.meal=? AND o.items!='[]' ORDER BY o.id DESC""",
+        """SELECT id,name,note,items,updated FROM orders
+        WHERE meal=? AND items!='[]' ORDER BY id DESC""",
         (m["id"],),
     )
     m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
+    notification = c.execute("SELECT status FROM notifications WHERE meal=?", (m["id"],)).fetchone()
+    m["mailStatus"] = notification["status"] if notification and m["orders"] else None
 
 
 def business_data(c, live=False):

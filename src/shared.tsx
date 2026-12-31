@@ -70,7 +70,6 @@ export type Receipt = {
   items: Item[]
   note: string
   updated: number
-  status?: string
   meal?: string
   invite?: string
 }
@@ -81,6 +80,7 @@ export type Preparation = {
   note?: string
 }
 export type Party = Meal & {
+  mailStatus: 'off' | 'queued' | 'failed' | 'sent' | null
   revision: number
   participants: { alias: string; ready: number; order_id: number | null }[]
   orders: Receipt[]
@@ -297,21 +297,6 @@ export function OrderView({
         </p>
       ))}
       {r.note && <p>留言 · {r.note}</p>}
-      {r.status && (
-        <small>
-          邮件 ·{' '}
-          {
-            (
-              {
-                off: '尚未配置',
-                sent: '已发送',
-                queued: '等待发送',
-                failed: '发送失败',
-              } as Record<string, string>
-            )[r.status]
-          }
-        </small>
-      )}
       {children}
     </article>
   )

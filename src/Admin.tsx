@@ -586,8 +586,17 @@ function Kitchen({ say }: { say: Message }) {
                 )}
               </button>
             </div>
-            {!dash.mail && (
+            {!dash.mail ? (
               <p className="muted">未配置邮件，点菜单仅保存在厨房。</p>
+            ) : m.mailStatus && (
+              <small className="muted">
+                饭局汇总邮件 · {({
+                  off: '未启用时的记录',
+                  queued: '等待发送',
+                  sent: '已发送',
+                  failed: '发送失败',
+                })[m.mailStatus]}
+              </small>
             )}
             {m.orders.map((o) => (
               <OrderView r={o} key={o.id} />

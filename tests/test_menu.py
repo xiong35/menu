@@ -318,7 +318,7 @@ class MenuTest(unittest.TestCase):
         clock.return_value += 59
         self.assertTrue(edit(11, "新名字", ready=True).is_success)
         with main.db() as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 2)
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 1)
 
     def test_join_quota_does_not_block_reconnects(self):
         url = "/api/tables/demo/join"
@@ -576,20 +576,146 @@ class MenuTest(unittest.TestCase):
         self.assertNotIn("新菜", self.c.get("/api/menu").text)
         self.assertEqual(self.data()["dishes"][-1]["name"], "新菜")
 
+    def join_diner(self, who):
+        self.c.post("/api/tables/demo/join", json=dict(editor=who*64, alias=who)).raise_for_status()
+
+    def pick_dishes(self, who, version, dishes, ready=False, note=""):
+        self.c.post("/api/tables/demo/selection", json=dict(
+            editor=who*64, version=version, mutation=f"{version:064x}",
+            alias=who, items=dishes, ready=ready, note=note)).raise_for_status()
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    @patch.object(main.smtplib, "SMTP_SSL")
+    def test_table_mail_combines_choices_and_notes_when_everyone_ready(self, smtp, clock):
+        self.join_diner("a")
+        self.join_diner("b")
+        self.pick_dishes("a", 0, [dict(id=4, answers={"辣度":["微辣"]})], True, "少油")
+        main.mail_tick()
+        smtp.assert_not_called()
+        self.pick_dishes("b", 0, [dict(id=4, answers={"辣度":["中辣"]}), dict(id=1)], True)
+        with patch.dict(main.os.environ, SMTP_HOST="smtp.example.com", SMTP_USER="test@example.com",
+                        SMTP_PASSWORD="test", MAIL_TO="chef@example.com"):
+            main.mail_tick()
+            clock.return_value += 1800
+            main.mail_tick()
+        sender = smtp.return_value.__enter__.return_value.send_message
+        sender.assert_called_once()
+        message = sender.call_args.args[0]
+        self.assertIn("周末家宴", message["Subject"])
+        body = message.get_content()
+        for part in ["大家都点好了", "2 人选菜，共 2 道菜", "麻婆豆腐 · 2 人想吃",
+                     "a（辣度：微辣）", "b（辣度：中辣）", "a：少油"]:
+            self.assertIn(part, body)
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    @patch.object(main, "deliver")
+    def test_idle_mail_resets_on_edit_survives_restart_and_skips_unchanged_ready(self, send, clock):
+        self.join_diner("a")
+        self.pick_dishes("a", 0, [{"id": 1}])
+        clock.return_value += 899
+        self.pick_dishes("a", 1, [{"id": 2}])
+        main.init()
+        clock.return_value += 899
+        main.mail_tick()
+        send.assert_not_called()
+        clock.return_value += 1
+        main.mail_tick()
+        send.assert_called_once()
+        body = main.meal_mail.summary(send.call_args.args[0], "")
+        self.assertIn("15 分钟", body)
+        self.assertIn("番茄炒蛋", body)
+        self.assertNotIn("糖醋排骨", body)
+        self.pick_dishes("a", 2, [{"id": 2}], True)
+        main.mail_tick()
+        send.assert_called_once()
+        self.pick_dishes("a", 3, [{"id": 2}], note="不要葱")
+        clock.return_value += 900
+        main.mail_tick()
+        self.assertEqual(send.call_count, 2)
+        self.assertIn("不要葱", main.meal_mail.summary(send.call_args.args[0], ""))
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    @patch.object(main, "deliver")
+    def test_late_join_defers_immediate_mail_and_empty_table_cancels(self, send, clock):
+        self.join_diner("a")
+        self.pick_dishes("a", 0, [{"id": 1}], True)
+        self.join_diner("b")
+        main.mail_tick()
+        send.assert_not_called()
+        clock.return_value += 900
+        main.mail_tick()
+        send.assert_called_once()
+        self.pick_dishes("a", 1, [{"id": 3}])
+        self.pick_dishes("a", 2, [])
+        clock.return_value += 900
+        main.mail_tick()
+        send.assert_called_once()
+        self.pick_dishes("a", 3, [{"id": 1}])
+        clock.return_value += 900
+        main.mail_tick()
+        send.assert_called_once()
+
+    @patch.object(main, "MAIL", True)
+    @patch.object(main.meal_mail, "time", return_value=100)
+    def test_edit_during_delivery_keeps_new_deadline(self, clock):
+        self.join_diner("a")
+        self.pick_dishes("a", 0, [{"id": 1}], True)
+        with patch.object(main, "deliver", side_effect=lambda job: self.pick_dishes("a", 1, [{"id": 2}])):
+            main.mail_tick()
+        with patch.object(main, "deliver") as send:
+            main.mail_tick()
+            send.assert_not_called()
+            clock.return_value += 900
+            main.mail_tick()
+            send.assert_called_once()
+            self.assertIn("番茄炒蛋", main.meal_mail.summary(send.call_args.args[0], ""))
+
+    @patch.object(main.meal_mail, "time", return_value=100)
+    @patch.object(main, "deliver", side_effect=OSError)
+    def test_mail_stops_after_five_attempts(self, send, clock):
+        self.login()
+        with patch.object(main, "MAIL", True):
+            self.order().raise_for_status()
+        for delay in (0, 30, 90, 270, 810, 10000):
+            clock.return_value += delay
+            main.mail_tick()
+        self.assertEqual(send.call_count, 5)
+        self.assertEqual(self.data()["meals"][0]["mailStatus"], "failed")
+
+    def test_existing_mail_migrates_only_pending_tables_once(self):
+        self.order("a").raise_for_status()
+        self.order("b").raise_for_status()
+        self.c.post("/api/orders", json={"proof": "c"*64, "items": [{"id": 1}]}).raise_for_status()
+        with main.db(True) as c:
+            c.execute("DROP TABLE notifications")
+            c.execute("CREATE TABLE notifications(order_id INTEGER,status TEXT)")
+            c.execute("INSERT INTO notifications VALUES (1,'queued'),(2,'queued'),(3,'sent')")
+            c.execute("PRAGMA user_version=5")
+        main.init()
+        main.init()
+        with patch.object(main, "deliver") as send:
+            main.mail_tick()
+            main.mail_tick()
+            send.assert_called_once()
+            self.assertEqual(len(send.call_args.args[0]["orders"]), 2)
+
     def test_notification_retried_after_commit(self):
         self.login()
         with patch.object(main, "MAIL", True):
             self.assertEqual(self.order().status_code, 200)
         with patch.object(main, "deliver", side_effect=OSError):
             main.mail_tick()
-        self.assertEqual(self.data()["meals"][0]["orders"][0]["status"], "queued")
+        self.assertEqual(self.data()["meals"][0]["mailStatus"], "queued")
         with main.db(True) as c:
             c.execute("UPDATE notifications SET due=0")
         with patch.object(main, "deliver") as deliver:
             main.mail_tick()
             main.mail_tick()
             deliver.assert_called_once()
-        self.assertEqual(self.data()["meals"][0]["orders"][0]["status"], "sent")
+        self.assertEqual(self.data()["meals"][0]["mailStatus"], "sent")
 
     def test_homepage_opens_independent_tables_and_allows_friends(self):
         self.login()
@@ -642,7 +768,7 @@ class MenuTest(unittest.TestCase):
         self.assertNotIn("token", joined)
         self.assertEqual(len({first["id"], new["id"], joined["id"]}), 3)
         with main.db() as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 3)
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 2)
 
     def test_direct_order_atomic_retry(self):
         from concurrent.futures import ThreadPoolExecutor
