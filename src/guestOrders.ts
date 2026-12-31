@@ -24,27 +24,50 @@ function save(name: string, value: unknown) {
   }
 }
 
+export const aliasLimit = 24
+
 // The nickname follows this browser across invitations. Editor keys stay per table.
-export function guestAlias(dishes: Dish[]) {
+export function savedGuestAlias() {
   const saved = load<unknown>(aliasKey, null)
-  if (typeof saved === 'string' && saved.trim() && saved.length <= 24)
+  if (typeof saved === 'string' && saved.trim() && saved.length <= aliasLimit)
     return saved.trim()
+}
+
+export function guestAlias(dishes: Dish[], prefixes: string[]) {
+  const saved = savedGuestAlias()
+  if (saved) return saved
+  const alias = randomGuestAlias(dishes, prefixes)
+  rememberGuestAlias(alias)
+  return alias
+}
+
+// In a shared table, cycling through candidates must not publish or save each one.
+export function randomGuestAlias(
+  dishes: Dish[],
+  prefixes: string[],
+  replace?: string,
+) {
+  const pick = (values: string[]) =>
+    values[Math.floor(Math.random() * values.length)]
   const names = new Set<string>()
   for (const dish of dishes) {
     if (!dish.active) continue
     for (const ingredient of dish.ingredients) {
       const name = ingredient.name.trim()
-      if (name && name.length <= 24) names.add(name)
+      if (name && name.length < aliasLimit) names.add(name)
     }
   }
-  const alias = [...names][Math.floor(Math.random() * names.size)] ?? '小葱'
-  rememberGuestAlias(alias)
-  return alias
+  // Keep both halves intact, including when a long ingredient only fits one prefix.
+  const fits = (name: string, prefix: string) =>
+    prefix.length + name.length <= aliasLimit && prefix + name !== replace
+  const name =
+    pick([...names].filter((n) => prefixes.some((p) => fits(n, p)))) ?? '小葱'
+  return pick(prefixes.filter((p) => fits(name, p))) + name
 }
 
 export function rememberGuestAlias(value: string) {
   const alias = value.trim()
-  if (alias && alias.length <= 24) save(aliasKey, alias)
+  if (alias && alias.length <= aliasLimit) save(aliasKey, alias)
 }
 
 export function proof() {

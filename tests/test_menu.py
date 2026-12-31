@@ -176,7 +176,12 @@ class MenuTest(unittest.TestCase):
         names = {i["name"] for dish in self.c.get("/api/menu").json()["dishes"]
                  for i in dish["ingredients"]}
         member = self.c.post("/api/tables/demo/join", json={"editor":"e"*64}).json()
-        self.assertIn(member["alias"], names)
+        prefixes = json.loads(main.tables.PREFIX_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(len(set(prefixes)), 327)
+        self.assertTrue(any(member["alias"] == p + n for p in prefixes for n in names))
+        self.assertLessEqual(len(member["alias"]), 24)
+        response = self.c.post("/api/tables/demo/join", json={"editor":"f"*64, "alias":"豆"*25})
+        self.assertEqual(response.status_code, 422)
 
     def test_shared_table_ownership_retries_and_privacy(self):
         start = {"proof":"1"*64, "editor":"a"*64, "items":[], "name":"小熊"}

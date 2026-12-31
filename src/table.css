@@ -69,11 +69,20 @@ dialog footer.table-actions {
   margin: 8px 0 12px;
 }
 .table-people small {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   padding: 4px 8px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 4px;
   font-size: 11px;
+}
+.table-people small span {
+  flex: none;
+  white-space: nowrap;
 }
 .table-people .done {
   color: var(--ink);

@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Dish } from './shared'
-import { guestAlias, rememberGuestAlias, proof, type Pick } from './guestOrders'
+import {
+  guestAlias,
+  savedGuestAlias,
+  rememberGuestAlias,
+  proof,
+  type Pick,
+} from './guestOrders'
+import { loadAliasPrefixes } from './aliasPrefixes'
 import { useTableFeed } from './useTableFeed'
 import type { Announce } from './Toasts'
 
@@ -157,7 +164,8 @@ export function useCollaboration(
       }
       const server = await api<Mine>(path + '/join', {
         editor: editor.current,
-        alias: guestAlias(dishes),
+        alias:
+          savedGuestAlias() ?? guestAlias(dishes, await loadAliasPrefixes()),
       })
       accept(server)
       if (!draft.current) {

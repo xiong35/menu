@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { beforeEach, test } from 'node:test'
 import {
+  aliasLimit,
   groupReceipts,
   guestAlias,
+  randomGuestAlias,
   guestCart,
   loadReceipts,
   rememberGuestAlias,
@@ -26,6 +29,7 @@ const items = [
 ]
 const order = { items, name: '', note: '晚一点到' }
 const table = { title: '12月29日 11:30', token: 'table-one' }
+const prefixes = JSON.parse(readFileSync(new URL('../server/alias-prefixes.json', import.meta.url), 'utf8'))
 
 test('按邀请链接归并同桌记录，保留顺序，不合并同名饭局或无链接记录', () => {
   const records = ['a', 'b', 'a', undefined, undefined].map((invite, id) => ({
@@ -44,17 +48,38 @@ test('从上架菜品的有效食材分配一次昵称，换桌、换菜单和�
     { active: false, ingredients: [{ name: '下架食材' }] },
     { active: true, ingredients: [{ name: ' ' }, { name: '姜'.repeat(25) }, { name: '土豆' }] },
   ]
-  assert.equal(guestAlias(dishes), '土豆')
-  assert.equal(guestAlias([]), '土豆')
+  const alias = guestAlias(dishes, prefixes)
+  assert.ok(prefixes.some(p => p + '土豆' === alias))
+  assert.equal(guestAlias([], prefixes), alias)
   rememberGuestAlias('  豆皮  ')
   rememberGuestAlias(' ')
-  assert.equal(guestAlias(dishes), '豆皮')
+  assert.equal(guestAlias(dishes, prefixes), '豆皮')
+  const other = randomGuestAlias(dishes, prefixes, '豆皮')
+  assert.notEqual(other, '豆皮')
+  assert.equal(guestAlias([], prefixes), '豆皮')
+  rememberGuestAlias(other)
+  assert.equal(guestAlias([], prefixes), other)
+  assert.notEqual(randomGuestAlias(dishes, prefixes, other), other)
+})
+
+test('词库无重复，随机昵称保留完整食材且不超长，手动昵称也有上限', () => {
+  assert.equal(new Set(prefixes).size, 327)
+  assert.ok(prefixes.every(p => typeof p === 'string' && p.length && p.trim() === p))
+  const name = '豆'.repeat(aliasLimit - 1)
+  const dishes = [{ active: true, ingredients: [{ name }, {name: name + '子'}] }]
+  const alias = guestAlias(dishes, prefixes)
+  assert.equal(alias, '小' + name)
+  rememberGuestAlias(alias + '超长')
+  assert.equal(guestAlias([], prefixes), alias)
+  const other = randomGuestAlias(dishes, prefixes, alias)
+  assert.notEqual(other, alias)
+  assert.ok(other.length <= aliasLimit)
 })
 
 test('菜单无食材时也能分配并记住昵称', () => {
-  const alias = guestAlias([])
-  assert.ok(alias)
-  assert.equal(guestAlias([{ active: true, ingredients: [{ name: '花生' }] }]), alias)
+  const alias = guestAlias([], prefixes)
+  assert.ok(prefixes.some(p => p + '小葱' === alias))
+  assert.equal(guestAlias([{ active: true, ingredients: [{ name: '花生' }] }], prefixes), alias)
 })
 
 test('首页和不同邀请链接的购物袋独立，兼容已有草稿', () => {

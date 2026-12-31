@@ -33,6 +33,12 @@
   flex: none;
 }
 .toast-copy strong {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: min(11em, 36vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 650;
 }
 .toast-stack .toast-copy {

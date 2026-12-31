@@ -532,7 +532,8 @@ function Kitchen({ say }: { say: Message }) {
                 <div className="table-people" aria-label="点菜进度">
                   {m.participants.map((person, i) => (
                     <small className={person.ready ? 'done' : ''} key={i}>
-                      {person.alias} · {person.ready ? '✓ 已点好' : '选菜中'}
+                      <bdi>{person.alias}</bdi>
+                      <span>· {person.ready ? '✓ 已点好' : '选菜中'}</span>
                     </small>
                   ))}
                 </div>

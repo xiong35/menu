@@ -1033,6 +1033,12 @@ button:disabled:has(.waiting) {
 .order header {
   flex-wrap: wrap;
 }
+.order header b,
+.meal-notes,
+.food-reminders,
+.request-line {
+  overflow-wrap: anywhere;
+}
 .editline > div,
 .editline > span,
 .line > div {

@@ -725,6 +725,38 @@
 .customize-body .option .chips {
   margin: 7px 0 0;
 }
+.guest-alias {
+  margin-top: 8px;
+}
+.alias-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.alias-heading label {
+  margin: 0;
+  font-size: 13px;
+}
+.alias-heading small {
+  margin-left: 4px;
+}
+.alias-heading .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  font-size: 12px;
+  flex: none;
+}
+.checkout-body .guest-alias input:not([type='checkbox']) {
+  margin: 0;
+  padding: 6px 10px;
+  min-height: 34px;
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+}
 .checkout-body > label {
   margin: 12px 0 0;
   font-size: 13px;

@@ -1,6 +1,7 @@
 import { ToastStack, useToasts, type Announce } from './Toasts'
 import { InviteActions, OrderHistory } from './OrderHistory'
 import { published } from './endpoints'
+import { loadAliasPrefixes } from './aliasPrefixes'
 import { createRoot } from 'react-dom/client'
 import {
   memo,
@@ -25,6 +26,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Shuffle,
   Users,
 } from 'lucide-react'
 import {
@@ -40,7 +42,10 @@ import { Panda, Art } from './Art'
 import { Progress, PageStatus } from './Feedback'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
+  aliasLimit,
   guestAlias,
+  randomGuestAlias,
+  savedGuestAlias,
   rememberGuestAlias,
   guestCart,
   labels,
@@ -238,6 +243,13 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [rankFilter, setRankFilter] = useState(0)
   const [opening, setOpening] = useState(false)
   const [alias, setAlias] = useState<string>()
+  const [prefixes, setPrefixes] = useState<string[]>()
+  useEffect(() => {
+    if (!checkout || !data) return
+    if (!prefixes) void loadAliasPrefixes().then(setPrefixes)
+    else if (!invite && alias === undefined)
+      setAlias(guestAlias(data.dishes, prefixes))
+  }, [checkout, data, prefixes, alias])
   const [finishing, setFinishing] = useState(false)
   const live = useCollaboration(
     invite,
@@ -432,7 +444,10 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       } catch {
         if (together) throw Error('请先允许浏览器保存本机数据，再邀请朋友')
       }
-      const name = alias?.trim() || guestAlias(dishes)
+      const name =
+        alias?.trim() ||
+        savedGuestAlias() ||
+        guestAlias(dishes, await loadAliasPrefixes())
       rememberGuestAlias(name)
       const order = { ...draft, name, note, editor }
       if (together) cartStore.persistProof(draft.proof)
@@ -759,7 +774,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
             <button
               className="basket"
               onClick={() => {
-                setAlias(meal ? undefined : guestAlias(dishes))
+                setAlias(meal ? undefined : savedGuestAlias())
                 setCheckout(true)
               }}
             >
@@ -876,27 +891,57 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
                 </button>
               </div>
             ))}
-            <label>
-              我的昵称 <small>同桌和大厨可见</small>
+            <div className="guest-alias">
+              <div className="alias-heading">
+                <label htmlFor="guest-name">
+                  我的昵称 <small>同桌和大厨可见</small>
+                </label>
+                <button
+                  type="button"
+                  className="link"
+                  disabled={!prefixes || (!!meal && !personal)}
+                  onClick={() => {
+                    if (!prefixes) return
+                    const current =
+                      alias?.trim() ||
+                      personal?.alias ||
+                      savedGuestAlias() ||
+                      ''
+                    const next = randomGuestAlias(dishes, prefixes, current)
+                    if (!meal) rememberGuestAlias(next)
+                    setAlias(next)
+                  }}
+                >
+                  <Shuffle size={13} /> 换一个
+                </button>
+              </div>
               <input
-                placeholder="你的昵称"
+                id="guest-name"
+                placeholder={!prefixes && !meal ? '正在生成昵称…' : '你的昵称'}
                 disabled={busy || (!!meal && !personal)}
-                maxLength={24}
+                maxLength={aliasLimit}
                 value={alias ?? personal?.alias ?? ''}
                 onChange={(e) => setAlias(e.target.value)}
                 onBlur={() => {
-                  const value = alias?.trim()
-                  if (meal) {
-                    if (value && value !== personal?.alias)
-                      change({ alias: value })
-                    setAlias(undefined)
-                  } else {
-                    if (value) rememberGuestAlias(value)
-                    setAlias(value || guestAlias(dishes))
-                  }
+                  if (meal) return
+                  const name = alias?.trim()
+                  if (name) rememberGuestAlias(name)
+                  setAlias(name || savedGuestAlias())
                 }}
               />
-            </label>
+              {meal && !cart.length && alias?.trim() && alias.trim() !== personal?.alias && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    change({ alias: alias.trim() })
+                    setAlias(undefined)
+                  }}
+                >
+                  保存昵称
+                </button>
+              )}
+            </div>
             {!!cart.length && (
               <label>
                 给大厨留言 <small>选填</small>

@@ -3,10 +3,13 @@ import asyncio
 import json
 import secrets
 from collections import defaultdict
+from pathlib import Path
 from typing import Optional
 
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
+
+PREFIX_FILE = Path(__file__).with_name("alias-prefixes.json")
 
 
 def migrate(c):
@@ -64,8 +67,10 @@ def join(c, meal, key, alias, order_id=None, ready=False):
     if not alias:
         names = {item["name"] for row in c.execute("SELECT data FROM dishes")
                  if (dish := json.loads(row[0]))["active"]
-                 for item in dish["ingredients"] if 0 < len(item["name"]) <= 24}
-        alias = secrets.choice(sorted(names)) if names else "小葱"
+                 for item in dish["ingredients"] if 0 < len(item["name"]) < 24}
+        ingredient = secrets.choice(sorted(names)) if names else "小葱"
+        prefixes = json.loads(PREFIX_FILE.read_text(encoding="utf-8"))
+        alias = secrets.choice([p for p in prefixes if len(p + ingredient) <= 24]) + ingredient
     used = {p[0] for p in c.execute("SELECT alias FROM participants WHERE meal=?", (meal,))}
     name = alias
     suffix = 1
