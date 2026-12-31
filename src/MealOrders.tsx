@@ -3,15 +3,12 @@ import { ChevronRight, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { OrderView, Sheet, type Party } from './shared'
 import { conflictLabel, dinerRows, type MealInfo } from './mealPreferences'
 import { choices, MealNotes } from './ChefMenu'
-import { Progress } from './Feedback'
 
-export function MealOrders({ meal, people, info, dishes, refresh, pending }: {
+export function MealOrders({ meal, people, info, dishes }: {
   meal: Party
   people: Party['participants']
   info: MealInfo
   dishes: ReturnType<typeof choices>
-  refresh: () => void
-  pending: string
 }) {
   const [byDish, setByDish] = useState(false)
   const [detail, show] = useState<number | 'review'>()
@@ -57,9 +54,6 @@ export function MealOrders({ meal, people, info, dishes, refresh, pending }: {
         <b>{meal.opened
           ? ready + ' 人已点好 · ' + (people.length - ready) + ' 人点菜中'
           : '已截止 · ' + meal.orders.length + ' 份点单'}</b>
-        <button className="link" disabled={!!pending} onClick={refresh}>
-          {pending === 'refresh' ? <Progress>刷新中</Progress> : '刷新记录'}
-        </button>
       </div>
       {!!notices.length && (
         <button className="order-notice" onClick={() => show('review')}>
@@ -86,7 +80,8 @@ export function MealOrders({ meal, people, info, dishes, refresh, pending }: {
           {active.map(diner)}
           {!!saved.length && (
             <details className="saved-orders">
-              <summary>保留点单 · {saved.length} 份</summary>
+              <summary>暂时离席的点单 · {saved.length} 份</summary>
+              <p className="muted">离席或旧版点单仍计入菜品统计。</p>
               {saved.map(diner)}
             </details>
           )}

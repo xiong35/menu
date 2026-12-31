@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   PawPrint,
+  Plus,
   Search,
   Star,
   X,
@@ -203,13 +204,15 @@ function CategoryLinks({
     )
     const nav = root.querySelector<HTMLElement>('.index-rail')!
     target.current = null
+    const panel = root.closest<HTMLElement>('.menu-picker')
+    const scroller = panel ?? window
     function sync() {
-      const top = parseFloat(getComputedStyle(nav).top) + 1
-      const atEnd =
-        window.scrollY + window.innerHeight >=
-        document.documentElement.scrollHeight - 1
+      const top = (panel?.getBoundingClientRect().top ?? 0) + parseFloat(getComputedStyle(nav).top) + 1
+      const offset = panel?.scrollTop ?? window.scrollY
+      const atEnd = offset + (panel?.clientHeight ?? window.innerHeight) >=
+        (panel ?? document.documentElement).scrollHeight - 1
       let id = first
-      if (window.scrollY > 0) {
+      if (offset > 0) {
         for (const section of sections) {
           const y = section.getBoundingClientRect().top
           if (y > top && !atEnd) break
@@ -223,11 +226,11 @@ function CategoryLinks({
     const observer = new ResizeObserver(sync)
     observer.observe(root)
     observer.observe(nav)
-    window.addEventListener('scroll', sync, { passive: true })
+    scroller.addEventListener('scroll', sync, { passive: true })
     window.addEventListener('resize', sync)
     return () => {
       observer.disconnect()
-      window.removeEventListener('scroll', sync)
+      scroller.removeEventListener('scroll', sync)
       window.removeEventListener('resize', sync)
     }
   }, [catalog, groups, skin, grid, first])
@@ -259,13 +262,12 @@ function CategoryLinks({
     if (!section) return
     // Let the index follow the scroll. Only force the highlight when several
     // links lead to the same position and the browser won't fire a scroll event.
-    const destination =
-      section.getBoundingClientRect().top -
+    const panel = section.closest<HTMLElement>('.menu-picker')
+    const destination = section.getBoundingClientRect().top -
+      (panel?.getBoundingClientRect().top ?? 0) -
       parseFloat(getComputedStyle(section).scrollMarginTop)
-    const remaining =
-      document.documentElement.scrollHeight -
-      window.innerHeight -
-      window.scrollY
+    const remaining = (panel ?? document.documentElement).scrollHeight -
+      (panel?.clientHeight ?? window.innerHeight) - (panel?.scrollTop ?? window.scrollY)
     target.current = destination >= remaining - 1 ? id : null
     if (target.current && remaining <= 1) setVisible(id)
     section.scrollIntoView({
@@ -312,6 +314,21 @@ function CategoryLinks({
   )
 }
 
+export function DishAction({ picked, label, accessibleName, onClick }: {
+  picked: boolean
+  label: string
+  accessibleName: string
+  onClick: () => void
+}) {
+  return (
+    <button type="button" className={'quick spec' + (picked ? ' picked' : '')}
+      aria-label={accessibleName} onClick={onClick}>
+      {picked ? <Check size={13} /> : <Plus size={13} />}
+      <span>{label}</span>
+    </button>
+  )
+}
+
 export function DishBrowser({
   categories,
   dishes,
@@ -330,7 +347,7 @@ export function DishBrowser({
   selection: (id: number) => string | undefined
   renderAction: (dish: Dish) => ReactNode
   setCurrent: (dish: Dish) => void
-  description?: (dish: Dish) => string
+  description?: (dish: Dish) => string | undefined
   warning?: (dish: Dish) => string
   tossed?: ReadonlySet<string>
   chef?: boolean
@@ -392,7 +409,7 @@ export function DishBrowser({
         (g) => g.items.length && (skin !== 'pop' || !cat || g.id === cat),
       )
   const picks = !alt && !chef && !q && featured.length > 0
-  const quickSearch = skin === 'draft' && !chef
+  const quickSearch = skin === 'draft'
   const searchInPanel = quickSearch || skin === 'pop'
   const activeFilter = alt && (facet.kind !== 'all' || (searchInPanel && q))
 
@@ -432,11 +449,11 @@ export function DishBrowser({
     const count = orderCounts.get(d.id) || 0
     const alert = warning?.(d)
     const sub = ingredients(d)
-    const selectedFlavor = !chef && picked
-    const grid = skin === 'pop' && !chef
-    const detail = grid
-      ? d.intro
-      : selectedFlavor || description?.(d) || d.intro
+    const selectedFlavor = skin !== 'pop' && picked
+    const detail = description?.(d) || selectedFlavor || d.intro
+    const footer = alt
+      ? (skin === 'pop' && picked) || sub
+      : feature ? picked || d.intro : undefined
     const tag = d.featured
       ? '主厨精选'
       : d.options.some((o) => o.name.includes('辣'))
@@ -487,11 +504,11 @@ export function DishBrowser({
             {alt && spicy(d) && <span className="heat-mark">可选辣</span>}
           </h3>
           {alert && <div className="taste-warning">{alert}</div>}
-          {(!alt || chef) && sub && <div className="dish-meta">{sub}</div>}
+          {!alt && sub && <div className="dish-meta">{sub}</div>}
           {!feature && detail && (
             <p
               className={
-                selectedFlavor && !grid
+                selectedFlavor
                   ? 'dish-desc selected-flavor'
                   : 'dish-desc'
               }
@@ -499,19 +516,8 @@ export function DishBrowser({
               {detail}
             </p>
           )}
-          {!feature && chef && picked && (
-            <div className="chosen-pill">{picked}</div>
-          )}
           <div className="dish-foot">
-            <span>
-              {alt
-                ? chef
-                  ? ''
-                  : (skin === 'pop' && picked) || sub
-                : feature
-                  ? picked || d.intro
-                  : tag}
-            </span>
+            <span>{footer ?? tag}</span>
             {renderAction(d)}
           </div>
         </div>
@@ -642,14 +648,8 @@ export function DishBrowser({
             >
               {skin === 'draft' ? (
                 <span>
-                  {quickSearch ? (
-                    <>
-                      <Search size={13} />
-                      搜索
-                    </>
-                  ) : (
-                    '食材'
-                  )}
+                  <Search size={13} />
+                  搜索
                 </span>
               ) : (
                 <>

@@ -1,3 +1,4 @@
+import { useBackLayer } from './navigation'
 import { apiBase } from './endpoints'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Expand, X } from 'lucide-react'
@@ -62,6 +63,7 @@ export type GuestData = Catalog & {
   ready?: number
 }
 export type Item = {
+  ingredients?: Ingredient[]
   id: number
   name: string
   choices: string[]
@@ -89,8 +91,9 @@ export type Party = Meal & {
   last_activity_at: number | null
   participants: { id: number; alias: string; ready: number; order_id: number | null }[]
   orders: Receipt[]
+  excluded: number[]
   shopping: Ingredient[]
-  plan: (Serving & { name: string; ingredients?: Ingredient[] })[]
+  plan: (Serving & { requested?: boolean; name: string; ingredients?: Ingredient[] })[]
 }
 export type Dashboard = Catalog & {
   ingredients: PantryItem[]
@@ -201,9 +204,16 @@ export function Sheet({
   const preview = useRef<HTMLDialogElement>(null)
   const [showFullImage, setShowFullImage] = useState(false)
   function dismiss() {
-    if (busy) return
-    if (!dirty || confirm('还有修改未保存，确定放弃修改吗？')) close()
+    if (busy || (dirty && !confirm('还有修改未保存，确定放弃修改吗？'))) return false
+    close()
+    return true
   }
+  useBackLayer(true, dismiss)
+  useBackLayer(showFullImage, () => {
+    preview.current?.close()
+    setShowFullImage(false)
+    return true
+  })
   useUnsavedChanges(dirty)
   useEffect(() => {
     const el = ref.current!
@@ -211,7 +221,7 @@ export function Sheet({
     document.body.style.overflow = 'hidden'
     return () => {
       el.close()
-      document.body.style.overflow = ''
+      if (!document.querySelector('dialog[open]')) document.body.style.overflow = ''
     }
   }, [])
   return (
@@ -265,6 +275,7 @@ export function Sheet({
         <dialog
           ref={preview}
           className="dish-preview"
+          onClose={() => setShowFullImage(false)}
           aria-label={title + '大图'}
           onClick={() => preview.current?.close()}
         >

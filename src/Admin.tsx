@@ -1,3 +1,4 @@
+import { usePageHistory } from './navigation'
 import { useTableFeed } from './useTableFeed'
 import { PageStatus, Progress } from './Feedback'
 import { ThemeAvatar } from './Skin'
@@ -35,7 +36,6 @@ import { inSmallUnits, smallUnit } from './units'
 import { QuotesPanel } from './Quotes'
 import { Categories } from './DishBrowser'
 import { currentMeal, preferredMeal } from './mealPreferences'
-import { ChefMenu, MenuPreview } from './ChefMenu'
 
 type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 const recipeTabs = ['菜品', '分类', '食材'] as const
@@ -87,12 +87,9 @@ function Kitchen({ say }: { say: Message }) {
     [pending, setPending] = useState('')
   const busy = !!pending
   const [stale, setStale] = useState(false)
-  const [previewId, setPreviewId] = useState<number>()
   const [edit, setEdit] = useState<Dish>(),
     [party, setParty] = useState<Meal>()
-  const [category, setCat] = useState({ id: 0, name: '' }),
-    [planId, setPlanId] = useState<number>()
-  const plan = planId === active
+  const [category, setCat] = useState({ id: 0, name: '' })
   const get = async () => {
     const d = await api<Dashboard>('admin/data')
     // Normalize editable recipes without rewriting saved meal snapshots.
@@ -156,34 +153,34 @@ function Kitchen({ say }: { say: Message }) {
     }
   }
   const m = dash?.meals.find(m => m.id === active)
+  usePageHistory({ tab, step, active, dishCategory }, page => {
+    setTab(page.tab)
+    setStep(page.step)
+    chooseCategory(page.dishCategory)
+    if (dash?.meals.some(row => row.id === page.active)) select(page.active)
+  }, !!dash && !!session?.admin)
   useEffect(() => {
-    setStep('点单')
-    setPlanId(undefined)
-    setPreviewId(undefined)
     if (!active) return
     try {
       localStorage.setItem(mealKey, String(active))
     } catch { /* Keep the current table in memory only. */ }
   }, [active])
   const updates = useTableFeed(tab === '饭局' && m ? m.token : '', () => {}, () => {
-    setPreviewId(undefined)
-    setPlanId(undefined)
     setParty(undefined)
     void reloadAfterSave()
   })
   useEffect(() => {
-    if (!m?.expiresAt || busy || plan || party) return
+    if (!m?.expiresAt || busy || party) return
     const wait = m.expiresAt * 1000 - Date.now()
     const id = window.setTimeout(() => void reloadAfterSave(), Math.max(2000, Math.min(wait + 500, 2147483647)))
     return () => clearTimeout(id)
-  }, [m, busy, plan, party])
+  }, [m, busy, party])
   const needsReview = !!(m && updates && updates.revision > m.revision)
   const activeIds = updates && updates.revision === m?.revision ? updates.activeIds : undefined
   const people = (m?.participants ?? []).filter((p) => !activeIds || activeIds.includes(p.id))
   const missingPeople = !!activeIds && activeIds.length > people.length
   useEffect(() => {
-    // Never replace the version being reviewed in the chef editor.
-    if (!m || plan || busy || (!needsReview && !missingPeople)) return
+    if (!m || busy || (!needsReview && !missingPeople)) return
     let canceled = false
     const id = window.setTimeout(() => {
       api<Party>('admin/meals/' + m.id)
@@ -209,13 +206,12 @@ function Kitchen({ say }: { say: Message }) {
       canceled = true
       clearTimeout(id)
     }
-  }, [updates, m?.id, plan, busy, needsReview, missingPeople])
+  }, [updates, m?.id, busy, needsReview, missingPeople])
   function close() {
     if (!busy) {
       fail('')
       setEdit(undefined)
       setParty(undefined)
-      setPlanId(undefined)
     }
   }
   // A failed re-read must not invite a second submission of a saved change.
@@ -237,27 +233,17 @@ function Kitchen({ say }: { say: Message }) {
         del ? 'DELETE' : 'POST',
       )
       await reloadAfterSave()
-      if (url === 'meals/0' && result.id) select(result.id)
+      if (url === 'meals/0' && result.id) { select(result.id); setStep('点单') }
       if (url.startsWith('categories/')) setCat({ id: 0, name: '' })
-      if (url.startsWith('plan/')) {
-        setStep('采购')
-      }
       more(undefined)
       setEdit(undefined)
       setParty(undefined)
-      setPlanId(undefined)
-      if (!url.startsWith('shopping/'))
-        say(
-          del
-            ? '已删除'
-            : url.startsWith('plan/')
-              ? '已更新采购清单'
-              : '保存成功',
-        )
+      if (!url.startsWith('purchases/') && !url.startsWith('menu/'))
+        say(del ? '已删除' : '保存成功')
       return true
     } catch (e) {
       fail((e as Error).message)
-      if (!edit && !party && !plan && !manageDish) say((e as Error).message)
+      if (!edit && !party && !manageDish) say((e as Error).message)
       return false
     } finally {
       setPending('')
@@ -344,9 +330,9 @@ function Kitchen({ say }: { say: Message }) {
   const categoryCounts = new Map([[0, dash.dishes.length]])
   for (const d of dash.dishes)
     categoryCounts.set(d.category, (categoryCounts.get(d.category) || 0) + 1)
-  async function refresh(openChef = false) {
+  async function refresh() {
     if (busy) return false
-    setPending(openChef ? 'chef' : 'refresh')
+    setPending('refresh')
     fail('')
     try {
       const fresh = await get()
@@ -354,50 +340,16 @@ function Kitchen({ say }: { say: Message }) {
         say('饭局已不存在')
         return false
       }
-      if (openChef && m) {
-        say('')
-        setPlanId(m.id)
-      } else if (!plan) say('已刷新')
+      say('已刷新')
       return true
     } catch (e) {
       fail((e as Error).message)
-      if (!plan) say((e as Error).message)
+      say((e as Error).message)
       return false
     } finally {
       setPending('')
     }
   }
-  if (m && previewId === m.id)
-    return (
-      <MenuPreview
-        party={m}
-        people={people}
-        dash={dash}
-        error={error}
-        refreshing={pending === 'refresh'}
-        refresh={() => refresh()}
-        close={() => {
-          setPreviewId(undefined)
-          window.scrollTo(0, 0)
-        }}
-      />
-    )
-  if (plan && m)
-    return (
-      <ChefMenu
-        key={m.id}
-        waiting={m.opened ? people.filter(p => !p.ready).length : 0}
-        party={m}
-        dash={dash}
-        close={close}
-        save={act}
-        error={error || (needsReview ? '点单有变，请刷新核对后再确认' : '')}
-        changed={needsReview}
-        busy={busy}
-        refreshing={pending === 'refresh'}
-        reload={() => refresh()}
-      />
-    )
   const recipes = recipeTabs.some(name => name === tab)
   function create() {
     setParty({ id: 0, token: '', title: '', guests: 0, starts: '', opened: true })
@@ -475,8 +427,7 @@ function Kitchen({ say }: { say: Message }) {
             )}
             {m && (
               <MealWorkspace key={m.id} meal={m} dash={dash} people={people} step={step}
-                go={setStep} choose={select} create={create} edit={() => setParty(m)}
-                preview={() => { setPreviewId(m.id); window.scrollTo(0, 0) }}
+                go={setStep} choose={id => { select(id); setStep('点单') }} create={create} edit={() => setParty(m)}
                 refresh={refresh} pending={pending} say={say} act={act} />
             )}
           </>

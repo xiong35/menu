@@ -41,7 +41,7 @@ CDN_SWITCH = Path("/etc/menu/cdn.enabled")
 COOKIE = "menu_demo" if DEMO else "__Host-menu"
 # Vite emits content-hashed files. Never apply this policy to HTML or API responses.
 VERSIONED_ASSET = re.compile(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|ico)")
-limits = Limits()
+limits = Limits(enabled=not DEMO)
 
 
 def check(ok, message, status=400):
@@ -125,6 +125,18 @@ def init():
             c.execute("PRAGMA user_version=7")
         if c.execute("PRAGMA user_version").fetchone()[0] == 7:
             c.execute("PRAGMA user_version=8")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 8:
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            if not any(r["name"] == "excluded" for r in c.execute("PRAGMA table_info(meals)")):
+                c.execute("ALTER TABLE meals ADD COLUMN excluded TEXT NOT NULL DEFAULT '[]'")
+                # Freeze past decisions once. Future requests for new dishes are automatic.
+                for row in c.execute("SELECT id,plan FROM meals WHERE plan IS NOT NULL"):
+                    saved = {dish["id"] for dish in json.loads(row["plan"] or "[]")}
+                    if saved:
+                        excluded = list(requested_dishes(c, row["id"]).keys() - saved)
+                        c.execute("UPDATE meals SET excluded=? WHERE id=?", (json.dumps(excluded), row["id"]))
+            c.execute("PRAGMA user_version=9")
 
 
 def deliver(row):
@@ -745,6 +757,7 @@ def fill_meal(c, m, live):
     )]
     if not live:
         m.pop("token")
+    m["excluded"] = json.loads(m["excluded"])
     m["plan"] = json.loads(m["plan"] or "[]")
     m["shopping"] = json.loads(m["shopping"])
     rows = c.execute(
@@ -969,6 +982,69 @@ class Serving(Preparation):
             )
 
 
+def requested_dishes(c, ident):
+    return {item["id"]: item for r in c.execute(
+        "SELECT items FROM orders WHERE meal=? ORDER BY id", (ident,)
+    ) for item in json.loads(r["items"])}
+
+
+class MenuEdit(Model):
+    mode: Literal["auto", "skip", "set"]
+    serving: Optional[Serving] = None
+
+
+@manage.post("/menu/{ident}/{dish_id}")
+def adjust_menu(ident: int, dish_id: int, revision: int, edit: MenuEdit, request: Request):
+    with db(True) as c:
+        meal = by_id(c, "meals", ident)
+        check(tables.state(c, ident)[0] == revision, "本桌有更新，请刷新后再调整", 409)
+        plan = {item["id"]: item for item in json.loads(meal["plan"] or "[]")}
+        excluded = set(json.loads(meal["excluded"]))
+        excluded.discard(dish_id)
+        if edit.mode == "set":
+            part = edit.serving
+            check(part and part.id == dish_id, "请选择正确的菜品")
+            part.validate_recipe()
+            dish = plan.get(dish_id)
+            if not dish:
+                row = c.execute("SELECT data FROM dishes WHERE id=?", (dish_id,)).fetchone()
+                dish = json.loads(row["data"]) if row else requested_dishes(c, ident).get(dish_id)
+            check(dish, "找不到菜品，请刷新")
+            plan[dish_id] = dict(part.model_dump(exclude={"answers", "note"} if part.variants
+                                                 else {"variants"}),
+                                 name=dish["name"], ingredients=dish["ingredients"],
+                                 requested=dish.get("requested", False) or dish_id in requested_dishes(c, ident))
+        else:
+            plan.pop(dish_id, None)
+            if edit.mode == "skip" and dish_id in requested_dishes(c, ident):
+                excluded.add(dish_id)
+        c.execute("UPDATE meals SET plan=?,excluded=? WHERE id=?",
+                  (json.dumps(list(plan.values())) if plan else None, json.dumps(sorted(excluded)), ident))
+        tables.change(c, request, ident, "updated")
+    return {"ok": True}
+
+
+class Purchase(Model):
+    name: str = Field(min_length=1, max_length=32)
+    unit: str = Field(max_length=10)
+    amount: Optional[float] = Field(None, gt=0)
+    done: bool
+
+
+@manage.post("/purchases/{ident}")
+def purchase(ident: int, item: Purchase):
+    # The browser sends the quantity actually bought. A changing menu must
+    # never redirect a click to another ingredient or inflate the purchase.
+    with db(True) as c:
+        rows = json.loads(by_id(c, "meals", ident)["shopping"])
+        keep = [r for r in rows if (r["name"], r["unit"], r["amount"] is None)
+                != (item.name, item.unit, item.amount is None)]
+        if item.done:
+            keep.append(item.model_dump())
+        c.execute("UPDATE meals SET shopping=? WHERE id=?", (json.dumps(keep), ident))
+    return {"ok": True}
+
+
 @manage.post("/plan/{ident}")
 def confirm(ident: int, plan: list[Serving], request: Request,
             latest_order: Optional[int] = None, revision: Optional[int] = None):
@@ -981,11 +1057,8 @@ def confirm(ident: int, plan: list[Serving], request: Request,
         elif latest_order is not None:
             latest = c.execute("SELECT COALESCE(MAX(id),0) FROM orders WHERE meal=?", (ident,)).fetchone()[0]
             check(latest == latest_order, "刚有新点单，请返回刷新记录，核对口味后再确认", 409)
-        available = {
-            d["id"]: d
-            for r in c.execute("SELECT items FROM orders WHERE meal=? ORDER BY id", (ident,))
-            for d in json.loads(r["items"])
-        }
+        available = requested_dishes(c, ident)
+        excluded = sorted(available.keys() - {p.id for p in plan})
         for row in c.execute("SELECT * FROM dishes"):
             available[row["id"]] = json.loads(row["data"])
         for saved in json.loads(m["plan"] or "[]"):
@@ -1029,8 +1102,8 @@ def confirm(ident: int, plan: list[Serving], request: Request,
                     row["done"] = bought >= amount
             shopping.append(row)
         c.execute(
-            "UPDATE meals SET opened=0,plan=?,shopping=? WHERE id=?",
-            (json.dumps(final), json.dumps(shopping), ident),
+            "UPDATE meals SET opened=0,plan=?,shopping=?,excluded=? WHERE id=?",
+            (json.dumps(final), json.dumps(shopping), json.dumps(excluded), ident),
         )
         tables.change(c, request, ident, "closed")
     return dict(shopping=shopping)

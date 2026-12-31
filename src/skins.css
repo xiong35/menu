@@ -117,9 +117,7 @@
   gap: 4px;
 }
 :is([data-skin='draft'], [data-skin='pop'])
-  .restaurant:not(.chef)
-  .dish-row
-  .quick {
+  .dish-row .quick {
   min-width: 0;
   min-height: 0;
   width: 29px;
@@ -190,7 +188,6 @@
   color: #e6a000;
 }
 .special-mark::before,
-[data-skin='draft'] .chef .filter-launch span::before,
 [data-skin='pop'] .recommended-tab::before {
   content: '';
   width: var(--star-size, 10px);
@@ -625,7 +622,7 @@
   width: 10px;
   height: 10px;
 }
-[data-skin='pop'] .restaurant:not(.chef) .dish-desc {
+[data-skin='pop'] :is(.guest, .menu-picker) .dish-desc {
   margin: 0;
   color: var(--ink-2);
   font-size: 12px;
@@ -645,7 +642,7 @@
 [data-skin='pop'] .dish-row.picked .dish-foot > span {
   color: var(--accent);
 }
-[data-skin='pop'] .restaurant:not(.chef) .dish-row .quick.picked,
+[data-skin='pop'] .dish-row .quick.picked,
 [data-skin='pop'] .checkout-btn {
   background: var(--accent);
   border-color: var(--accent);
@@ -863,19 +860,11 @@
   }
 }
 @media (min-width: 900px) and (max-width: 1099px), (min-width: 1250px) {
-  [data-skin='pop'] .menu-column {
+  [data-skin='pop'] .menu-column:not(.menu-picker *) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-/* Kitchen */
-:is([data-skin='draft'], [data-skin='pop']) .chef .dish-row .dish-foot {
-  padding-top: 8px;
-}
-:is([data-skin='draft'], [data-skin='pop']) .chef .chosen-pill {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 360px) {
   [data-skin='pop'] .chef .basket > svg {
     display: none;

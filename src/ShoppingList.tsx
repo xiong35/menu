@@ -14,7 +14,7 @@ function need(item: Ingredient) {
 
 function groupItems(items: Ingredient[]) {
   const groups = new Map<string, Entry[]>()
-  // The server toggles by original row index, even when the list is filtered.
+  // Keep the original index when filtering the computed list.
   items.forEach((item, index) => {
     const entries = groups.get(item.name) || []
     entries.push({ ...item, index })

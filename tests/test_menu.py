@@ -20,6 +20,7 @@ class MenuTest(unittest.TestCase):
         for p in (
             patch.object(main, "DATA", Path(tmp.name)),
             patch.object(main, "DEMO", True),
+            patch.object(main.limits, "enabled", True),
             patch.object(main, "MAIL", False),
             patch.object(storage, "client", None),
         ):
@@ -351,6 +352,12 @@ class MenuTest(unittest.TestCase):
         clock.return_value += 3
         self.assertTrue(edit(3).is_success)
 
+    def test_local_dev_skips_request_limits(self):
+        with patch.object(main.limits, "enabled", False):
+            for _ in range(12):
+                self.login()
+            self.assertFalse(main.limits.windows)
+
     def test_login_rate_limit(self):
         for _ in range(8):
             self.login()
@@ -479,6 +486,53 @@ class MenuTest(unittest.TestCase):
     def order(self, proof="1", items=None, token="demo", **extra):
         payload = dict(proof=proof * 64, items=items or [{"id": 1}], **extra)
         return self.c.post("/api/orders/" + token, json=payload)
+
+    def test_live_menu_and_purchases_survive_new_orders_and_closure(self):
+        self.login()
+        self.order()
+        def meal():
+            return self.data()["meals"][0]
+
+        def adjust(dish, mode, revision=None):
+            if revision is None:
+                revision = meal()["revision"]
+            return self.c.post(f"/api/admin/menu/1/{dish}?revision={revision}",
+                               json=dict(mode=mode, serving=dict(id=dish, servings=2, note="少盐")))
+
+        self.assertTrue(adjust(1, "set").is_success)
+        before = meal()
+        self.assertTrue(before["opened"])
+        self.assertTrue(self.order("2", [{"id": 2}]).is_success)
+        self.assertEqual(adjust(2, "skip", before["revision"]).status_code, 409)
+        self.assertTrue(adjust(2, "skip").is_success)
+        self.assertTrue(self.order("3", [{"id": 2}]).is_success)
+        self.assertEqual(meal()["excluded"], [2])
+        self.assertEqual(meal()["plan"], before["plan"])
+        self.assertTrue(adjust(2, "auto").is_success)
+        self.assertEqual(meal()["excluded"], [])
+        self.assertTrue(self.c.post("/api/admin/meals/1", json=dict(meal(), opened=False)).is_success)
+        stock = dict(name="排骨", amount=500, unit="克", done=True)
+        self.assertTrue(self.c.post("/api/admin/purchases/1", json=stock).is_success)
+        self.assertTrue(adjust(1, "auto").is_success)
+        self.assertTrue(adjust(3, "set").is_success)
+        self.assertFalse(meal()["opened"])
+        self.assertEqual(meal()["shopping"], [stock])
+        self.assertEqual([row["id"] for row in meal()["plan"]], [3])
+        self.assertEqual(len(meal()["orders"]), 3)
+
+    def test_old_plan_migration_preserves_omissions_and_allows_new_dishes(self):
+        self.login()
+        self.order(items=[{"id": 1}, {"id": 2}])
+        with main.db(True) as c:
+            c.execute("ALTER TABLE meals DROP COLUMN excluded")
+            c.execute("UPDATE meals SET plan=?", (json.dumps([dict(id=1, servings=2)]),))
+            c.execute("PRAGMA user_version=8")
+        main.init()
+        self.order("2", [{"id": 3}])
+        main.init()
+        meal = self.data()["meals"][0]
+        self.assertEqual(meal["excluded"], [2])
+        self.assertEqual(meal["plan"][0]["servings"], 2)
 
     def test_no_accounts_no_public_notes_and_retries_are_safe(self):
         self.assertEqual(self.c.get("/api/admin/data").status_code, 401)

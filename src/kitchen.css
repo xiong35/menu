@@ -192,3 +192,63 @@
     gap: 5px;
   }
 }
+
+.menu-entry {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.menu-name svg { display: inline; vertical-align: middle; color: var(--muted); }
+.menu-entry .menu-name {
+  display: block;
+  min-width: 0;
+  text-align: left;
+  padding: 4px 0;
+}
+.menu-name b, .menu-entry small {
+  display: block;
+  line-height: 1.6;
+}
+.menu-entry .stepper { flex-shrink: 0; }
+.menu-entry .stepper .icon {
+  border: 1px solid var(--line);
+  background: var(--card);
+  width: 36px;
+  height: 36px;
+}
+.menu-tools { justify-content: flex-end; font-size: 13px; }
+.menu-heading { flex-wrap: wrap; padding-bottom: 12px; }
+.menu-changes {
+  background: var(--coral-soft);
+  padding: 10px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.sheet .body.menu-picker { padding: 0; width: 100%; }
+.menu-picker .catalog { --head: 0px; }
+.sheet .menu-picker .index-rail {
+  position: sticky;
+  top: 0;
+  bottom: auto;
+  max-height: calc(90dvh - 60px);
+}
+.menu-picker [data-category] { scroll-margin-top: 0; }
+
+/* Keep picker rows compact even when the sheet adds spacing to form headings. */
+.menu-picker .dish-body h3 { margin: 0; }
+[data-skin='classic'] .menu-picker .dish-desc { margin-block: 3px 0; }
+.menu-picker .dish-row .dish-thumb { align-self: flex-start; }
+.menu-picker .dish-row :is(.dish-meta, .dish-desc) {
+  white-space: nowrap;
+  overflow: hidden;
+  display: block;
+  text-overflow: ellipsis;
+}
+.menu-picker .dish-row .dish-foot { padding-top: 3px; }
+:is([data-skin='classic'], [data-skin='draft']) .menu-picker .dish-row {
+  padding-block: 10px;
+}
+@media (min-width: 700px) {
+  .menu-picker .dish-list { grid-template-columns: minmax(0, 1fr); }
+  .menu-picker .dish-row { border-right: none; }
+}

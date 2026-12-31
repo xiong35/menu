@@ -120,7 +120,7 @@ export function useGuestMenu(invite: string) {
   function enterTable({ token, title }: { token: string; title: string }) {
     const path = '/i/' + encodeURIComponent(token)
     try {
-      history.replaceState(null, '', path)
+      history.replaceState({ ...history.state, depth: 0 }, '', path)
     } catch {
       location.replace(path)
     }

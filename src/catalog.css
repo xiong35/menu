@@ -323,8 +323,7 @@
 }
 .dish-meta,
 .dish-desc,
-.dish-foot > span,
-.chosen-pill {
+.dish-foot > span {
   font-size: 11px;
   line-height: 1.55;
   color: var(--muted);
@@ -351,13 +350,6 @@
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.chosen-pill {
-  align-self: flex-start;
-  border: 1px solid var(--stroke-strong);
-  padding: 1px 5px;
-  margin-top: 6px;
-  color: var(--ink);
 }
 .dish-foot {
   padding-top: 6px;

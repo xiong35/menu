@@ -21,7 +21,8 @@ class RateLimited(HTTPException):
 
 
 class Limits:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, enabled=True):
+        self.enabled = enabled
         self.clock = clock
         self.lock = threading.Lock()
         self.clear()
@@ -33,6 +34,8 @@ class Limits:
 
     def take(self, *rules, reason="操作太频繁"):
         """Charge all matching windows or none. Only accepted hits extend expiry."""
+        if not self.enabled:
+            return
         with self.lock:
             now = self.clock()
             if now >= self.next_cleanup:

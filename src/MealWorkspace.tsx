@@ -1,14 +1,15 @@
 import { useState } from 'react'
-import { ArrowRight, ArrowLeftRight, Eye, Link2, Pencil, Plus, Trash } from 'lucide-react'
+import { ArrowLeftRight, RefreshCw, Link2, Pencil, Plus, Trash } from 'lucide-react'
 import { copy, partySize, Sheet, when, type Dashboard, type Message, type Party } from './shared'
-import { choices, FinalDishes, MealNotes } from './ChefMenu'
+import { choices, ChefMenu, MealNotes } from './ChefMenu'
 import { currentMeal, mealInfo } from './mealPreferences'
+import { currentMenu, shoppingFor } from './liveMenu'
 import { ShoppingList } from './ShoppingList'
 import { MealOrders } from './MealOrders'
 import { Progress } from './Feedback'
 import './kitchen.css'
 
-const steps = ['点单', '最终菜单', '采购'] as const
+const steps = ['点单', '菜单', '采购'] as const
 export type MealStep = typeof steps[number]
 
 function MealPicker({ meals, current, choose, create, close, refresh, busy }: {
@@ -70,7 +71,7 @@ function ManageMeal({ meal: m, edit, act, pending, close }: {
   async function remove() {
     if (!confirm('删除饭局「' + m.title + '」？邀请链接将失效，删除后无法恢复。')) return
     if ((m.created_by === 'legacy' || m.last_activity_at != null || m.orders.length || m.plan.length)
-        && !confirm('点菜记录、留言、最终菜单和采购清单都将删除。确认永久删除？')) return
+        && !confirm('点菜记录、留言、菜单和采购清单都将删除。确认永久删除？')) return
     if (await act(path + '?revision=' + m.revision, undefined, true)) close()
   }
   return (
@@ -106,7 +107,7 @@ function ManageMeal({ meal: m, edit, act, pending, close }: {
 }
 
 export function MealWorkspace({
-  meal: m, dash, people, step, go, choose, create, edit, preview, refresh, pending, say, act,
+  meal: m, dash, people, step, go, choose, create, edit, refresh, pending, say, act,
 }: {
   meal: Party
   dash: Dashboard
@@ -116,8 +117,7 @@ export function MealWorkspace({
   choose: (id: number) => void
   create: () => void
   edit: () => void
-  preview: () => void
-  refresh: (openChef?: boolean) => Promise<boolean>
+  refresh: () => Promise<boolean>
   pending: string
   say: Message
   act: Action
@@ -125,16 +125,26 @@ export function MealWorkspace({
   const [dialog, show] = useState<'switch' | 'manage'>()
   const [pendingOnly, filter] = useState(true)
   const busy = !!pending
-  const info = mealInfo(m, dash.dishes)
+  const menu = currentMenu(m, dash.dishes)
+  const info = mealInfo(m, dash.dishes, menu)
   const dishes = choices(m)
-  const planned = m.plan.length > 0
-  const shopping = step === '采购'
+  const { items, extra } = shoppingFor(menu, m.shopping)
   const close = () => show(undefined)
-  const adjust = (
-    <button className={planned ? 'link' : 'primary'} disabled={busy} onClick={() => refresh(true)}>
-      {pending === 'chef' ? <Progress>加载中</Progress> : planned ? '调整菜单' : <>定菜单 <ArrowRight /></>}
-    </button>
-  )
+  const [reviewed, markReviewed] = useState(m.orders)
+  function requests(orders: Party['orders']) {
+    const byDish = new Map<number, string[]>()
+    for (const order of orders)
+      for (const item of order.items) {
+        const group = byDish.get(item.id) ?? []
+        group.push(JSON.stringify([order.id, item.choices, order.note]))
+        byDish.set(item.id, group)
+      }
+    return byDish
+  }
+  const before = requests(reviewed)
+  const now = requests(m.orders)
+  const changes = new Set([...before.keys(), ...now.keys()].filter(id =>
+    JSON.stringify(before.get(id)) !== JSON.stringify(now.get(id))))
   return (
     <>
       <section className="panel table-heading">
@@ -149,7 +159,7 @@ export function MealWorkspace({
           {when(m.starts)} · {partySize(m.guests)} · {m.opened ? '点菜中' : '已截止'}
         </div>
         <div className="line table-actions">
-          <button className="link" disabled={busy} onClick={preview}><Eye /> 查看菜单</button>
+          <button className="link" disabled={busy} onClick={() => refresh()}><RefreshCw /> 刷新</button>
           <button className="link" onClick={() => copy(location.origin + '/i/' + m.token, say)}>
             <Link2 /> {m.opened ? '复制邀请' : '复制菜单链接'}
           </button>
@@ -158,44 +168,39 @@ export function MealWorkspace({
       </section>
       <nav className="subtabs kitchen-steps" aria-label="本桌操作">
         {steps.map(s => (
-          <button key={s} aria-pressed={step === s} disabled={busy} onClick={() => go(s)}>{s}</button>
+          <button key={s} aria-pressed={step === s} disabled={busy} onClick={() => go(s)}>{s}{s === '菜单' && !!changes.size && ' · ' + changes.size}</button>
         ))}
       </nav>
       <section className="panel table-work">
-        {planned && m.opened && (
-          <p className="muted">点菜已重新开放。新点单需通过「调整菜单」确认后才会计入采购。</p>
-        )}
         {step === '点单' ? (
-          <MealOrders meal={m} people={people} info={info} dishes={dishes}
-            pending={pending} refresh={() => refresh()} />
-        ) : !planned ? (
-          <p className="muted">
-            {shopping ? '确认菜单和份数后，在这里查看采购清单。' : '还没定菜单，可以按点单选菜，也可以自己加菜。'}
-          </p>
-        ) : shopping ? (
+          <MealOrders meal={m} people={people} info={info} dishes={dishes} />
+        ) : step === '菜单' ? (
           <>
-            <div className="line"><b>采购清单</b>{adjust}</div>
-            {m.shopping.length ? (
-              <ShoppingList items={m.shopping} busy={busy} pendingOnly={pendingOnly} filter={filter}
-                saving={pending.startsWith('shopping/' + m.id + '/') ? Number(pending.split('/')[2]) : undefined}
-                toggle={index => act('shopping/' + m.id + '/' + index, {})}
-                copyList={text => copy(text, say)} />
-            ) : <p className="muted">这些菜还没有填写食材。</p>}
+            {!!changes.size && <div className="line menu-changes">
+              <span className="grow">点单有变化 · {[...changes].map(id =>
+                (now.has(id) ? before.has(id) ? '更新' : '新增' : '取消') +
+                (dash.dishes.find(d => d.id === id)?.name ?? '#' + id)).join('、')}</span>
+              <button className="link" onClick={() => markReviewed(m.orders)}>知道了</button>
+            </div>}
+            <ChefMenu meal={m} dash={dash} menu={menu} info={info} busy={busy} changes={changes}
+              change={(id, mode, serving) => act('menu/' + m.id + '/' + id + '?revision=' + m.revision, { mode, serving })} />
           </>
         ) : (
           <>
-            <MealNotes info={info} />
-            <FinalDishes party={m} info={info} />
+            <MealNotes info={info} alertsOnly />
+            <div className="line"><b className="grow">采购清单 · 按当前菜单计算</b>
+              <button className="link" disabled={busy} onClick={() => go('菜单')}>调整菜单</button>
+            </div>
+            {items.length ? (
+              <ShoppingList items={items} busy={busy} pendingOnly={pendingOnly} filter={filter}
+                toggle={index => act('purchases/' + m.id, { ...items[index], done: !items[index].done })}
+                copyList={text => copy(text, say)} />
+            ) : <p className="muted">{menu.length ? '这些菜还没有填写食材。' : '有菜品后会自动汇总食材。'}</p>}
+            {!!extra.length && <section className="meal-notes">
+              <b>已买多余食材</b>
+              {extra.map((item, i) => <p key={i}>{item.name} · {item.amount == null ? '适量' : item.amount + item.unit}</p>)}
+            </section>}
           </>
-        )}
-        {(!shopping || !planned) && (
-          <div className="line meal-next">
-            <b className="grow">{planned ? '已定 ' + m.plan.length + ' 道菜' : '想吃 ' + dishes.length + ' 道菜'}</b>
-            {adjust}
-            {planned && (
-              <button className="primary" disabled={busy} onClick={() => go('采购')}>去采购 <ArrowRight /></button>
-            )}
-          </div>
         )}
       </section>
       {dialog === 'switch' && (

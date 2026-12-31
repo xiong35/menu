@@ -28,7 +28,7 @@ test('chef preview joins diners by order ID and keeps saved orders separate from
   assert.deepEqual(rows.map(r => [r.name, r.status, r.order?.id]), [
     ['小雨', '已点好', 2],
     ['小熊', '点菜中', undefined],
-    ['小雨', '保留点单', 1],
+    ['小雨', '暂时离席的点单', 1],
   ])
   assert.ok(dinerRows({ ...party, opened: false }, people).every(r => r.status === '已截止'))
 })

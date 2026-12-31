@@ -1,3 +1,4 @@
+import { usePageHistory } from './navigation'
 import { ToastStack, useToasts, type Announce } from './Toasts'
 import { InviteActions, OrderHistory } from './OrderHistory'
 import { published } from './endpoints'
@@ -14,7 +15,6 @@ import {
 } from 'react'
 import {
   BookOpen,
-  Check,
   ChefHat,
   ReceiptText,
   ConciergeBell,
@@ -23,7 +23,6 @@ import {
   ArrowRight,
   Pencil,
   Trash2,
-  Plus,
   Search,
   ShoppingBag,
   Shuffle,
@@ -41,7 +40,7 @@ import {
 } from './shared'
 import { Panda, Art } from './Art'
 import { Progress, PageStatus } from './Feedback'
-import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
+import { DishAction, DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
   aliasLimit,
   guestAlias,
@@ -212,6 +211,7 @@ function SelectionCount({
 
 function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [tab, setTab] = useState(0)
+  usePageHistory({ tab }, page => setTab(page.tab))
   const { data, error, retry, quote, rollQuote, enterTable } =
     useGuestMenu(initialInvite)
   const invite = data?.meal?.token ?? initialInvite
@@ -340,12 +340,10 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
             ? '我也要'
             : '加入'
       return (
-        <button
-          type="button"
-          className={
-            'quick' + (picked ? ' picked' : '') + (label ? ' spec' : '')
-          }
-          aria-label={
+        <DishAction
+          picked={picked}
+          label={label}
+          accessibleName={
             picked
               ? '修改' + d.name + '口味'
               : label === '加入'
@@ -357,10 +355,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
             setRemoved(undefined)
             updateCart([...cart, { id: d.id, answers: {} }])
           }}
-        >
-          {picked ? <Check size={13} /> : <Plus size={13} />}
-          <span>{label}</span>
-        </button>
+        />
       )
     },
     [canOrder, cart, updateCart, live.conflict],
@@ -894,7 +889,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
         />
       )}
 
-      {checkout && !current && (
+      {checkout && (
         <Sheet
           title="我的点菜单"
           busy={busy || finishing}

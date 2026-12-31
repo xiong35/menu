@@ -1,32 +1,3 @@
-.admin-shell .restaurant.chef {
-  padding-bottom: 16px;
-}
-@media (max-width: 1099px) {
-  .admin-shell:has(.restaurant.chef.open) .admin-footer {
-    padding-bottom: calc(80px + env(safe-area-inset-bottom));
-  }
-  [data-skin='pop'] .admin-shell:has(.restaurant.chef.open .catalog) .admin-footer {
-    padding-bottom: calc(120px + env(safe-area-inset-bottom));
-  }
-}
-.diner-orders {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  font-size: 13px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.diner-orders li {
-  border-top: 1px solid var(--line);
-  padding: 8px 0;
-}
-.diner-orders bdi {
-  font-weight: 600;
-}
-.diner-orders .line small {
-  flex: none;
-}
 .admin .manage-categories {
   margin: -9px 0 0;
   padding: 5px 0;
@@ -46,41 +17,9 @@
   margin-top: 7px;
   padding-block: 6px;
 }
-.chef .chosen-pill {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.chef .chef-summary {
-  padding: 10px 15px;
-  margin: 12px 0 4px;
-}
-.chef-summary .line h2,
-.final-dishes,
-.chef-edit,
 .request-line {
   overflow-wrap: anywhere;
 }
-.chef-summary .link {
-  flex: none;
-}
-.chef-summary p {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 6px 0 2px;
-}
-.chef-summary .chips {
-  margin: 6px 0;
-  gap: 6px;
-  max-height: 114px;
-  overflow: auto;
-}
-.chef-summary .chips button.pill {
-  padding: 3px 8px;
-  min-height: var(--chip-height);
-  background: var(--biscuit);
-  border: 0;
-}
-
 .food-alert,
 .food-reminders {
   margin: 10px 0;
@@ -136,10 +75,6 @@
 .taste-warning {
   margin: 4px 0;
   font-size: 13px;
-}
-.chef-summary .chips button.pill.taste-diff {
-  background: var(--coral-soft);
-  color: var(--coral);
 }
 .chef-recipe .meal-notes {
   padding: 10px 12px;
@@ -235,69 +170,12 @@
   flex: none;
   color: var(--ink);
 }
-.portion .link {
-  flex: none;
-}
-.final-dishes > div:has(.recipe-lines) {
-  width: 100%;
-}
 .chef-detail {
   margin: 0 0 14px;
 }
 .chef-detail .dish-thumb {
   width: 58px;
   height: 58px;
-}
-.chef-edit {
-  display: block;
-  text-align: left;
-  min-height: 40px;
-}
-.chef-edit b {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.chef-edit svg {
-  color: var(--brand);
-}
-.chef-edit small {
-  font-weight: 400;
-}
-.chef .side-cart .stepper {
-  gap: 2px;
-}
-.chef .side-cart .stepper .icon {
-  width: 30px;
-  height: 30px;
-}
-.chef .side-cart .stepper b {
-  min-width: 18px;
-}
-.chef .side-cart .portion {
-  padding: 8px 0;
-}
-.chef .side-cart .portion:last-child {
-  border: 0;
-}
-.final-dishes {
-  display: flex;
-  gap: 8px 16px;
-  flex-wrap: wrap;
-  margin: 8px 0;
-  font-size: 14px;
-}
-.final-dishes small {
-  display: block;
-}
-.missed {
-  margin-top: 14px;
-}
-label.option {
-  display: block;
-}
-.missed .chips {
-  margin-top: 6px;
 }
 @media (max-width: 540px) {
   .manage-categories .strip span {
@@ -308,16 +186,5 @@ label.option {
   }
   .manage-categories .strip button {
     padding-inline: clamp(5px, calc((100vw - 240px) / 14), 8px);
-  }
-}
-@media (max-width: 360px) {
-  .chef .basket {
-    font-size: 12px;
-  }
-  .chef .checkout-btn {
-    padding-inline: 8px;
-  }
-  .chef-summary .line h2 {
-    font-size: 16px;
   }
 }
