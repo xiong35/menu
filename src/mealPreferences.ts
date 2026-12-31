@@ -36,7 +36,7 @@ export function dinerRows(party: Party, people: Party['participants']) {
   })
   const saved = Array.from(orders.values(), (order) => ({
     key: 'order-' + order.id,
-    name: order.name || '匿名客人',
+    name: order.name || '点单 #' + order.id,
     status: party.opened ? '暂时离席的点单' : '已截止',
     order,
   }))

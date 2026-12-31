@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { ChevronRight, MessageSquareText, TriangleAlert } from 'lucide-react'
-import { OrderView, Sheet, type Party } from './shared'
+import { OrderView, Sheet, type Dish, type Party } from './shared'
 import { conflictLabel, dinerRows, type MealInfo } from './mealPreferences'
-import { choices, MealNotes } from './ChefMenu'
+import { choices, DishThumb, MealNotes } from './ChefMenu'
 
-export function MealOrders({ meal, people, info, dishes }: {
+export function MealOrders({ catalog, meal, people, info, dishes }: {
+  catalog: Dish[]
   meal: Party
   people: Party['participants']
   info: MealInfo
@@ -13,6 +14,7 @@ export function MealOrders({ meal, people, info, dishes }: {
   const [byDish, setByDish] = useState(false)
   const [detail, show] = useState<number | 'review'>()
   const selected = meal.orders.find(o => o.id === detail)
+  const images = new Map(catalog.map(d => [d.id, d]))
   const rows = dinerRows(meal, people)
   const active = meal.opened ? rows.slice(0, people.length) : rows.filter(r => r.order)
   const saved = meal.opened ? rows.slice(people.length) : []
@@ -25,11 +27,11 @@ export function MealOrders({ meal, people, info, dishes }: {
     conflicts.length && conflicts.length + ' 道菜口味不同',
     info.notes.length && info.notes.length + ' 条留言',
   ].filter(Boolean)
-  function diner({ key, name, status, order }: typeof rows[number]) {
+  function diner({ key, name, status, order }: typeof rows[number], showState: boolean) {
     const content = (
       <>
         <bdi>{name}</bdi>
-        {meal.opened && <span className="diner-state" data-ready={status === '已点好'}>{status}</span>}
+        {showState && <span className="diner-state" data-ready={status === '已点好'}>{status}</span>}
         <span className="diner-items">{order?.items.map(i => i.name).join('、') || '还没选菜'}</span>
         {order?.note && <MessageSquareText size={14} aria-label="有留言" />}
         {order && <ChevronRight size={15} />}
@@ -51,9 +53,9 @@ export function MealOrders({ meal, people, info, dishes }: {
   return (
     <>
       <div className="line order-progress">
-        <b>{meal.opened
+        <b>{meal.opened && people.length
           ? ready + ' 人已点好 · ' + (people.length - ready) + ' 人点菜中'
-          : '已截止 · ' + meal.orders.length + ' 份点单'}</b>
+          : (meal.opened ? '' : '已截止 · ') + meal.orders.length + ' 份点单 · ' + dishes.length + ' 道菜'}</b>
       </div>
       {!!notices.length && (
         <button className="order-notice" onClick={() => show('review')}>
@@ -70,19 +72,23 @@ export function MealOrders({ meal, people, info, dishes }: {
         const label = conflictLabel(info.byDish.get(d.id))
         return (
           <section className="request-group" key={d.id}>
-            <div className="line"><b>{d.name}</b><small>{d.count} 人想吃</small></div>
+            <div className="line request-title">
+              <DishThumb dish={images.get(d.id)} />
+              <b className="grow">{d.name}</b>
+              <small>{d.count} 人想吃</small>
+            </div>
             {label && <strong>{label}</strong>}
             {requests(d.id)}
           </section>
         )
       }) : (
         <>
-          {active.map(diner)}
+          {active.map(row => diner(row, !!meal.opened))}
           {!!saved.length && (
-            <details className="saved-orders">
+            <details className="saved-orders" open={!active.length}>
               <summary>暂时离席的点单 · {saved.length} 份</summary>
               <p className="muted">离席或旧版点单仍计入菜品统计。</p>
-              {saved.map(diner)}
+              {saved.map(row => diner(row, false))}
             </details>
           )}
         </>

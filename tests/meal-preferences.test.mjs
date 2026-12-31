@@ -190,3 +190,10 @@ test('chef-only dishes use the active recipe name and disappear on removal', () 
   assert.deepEqual([...info.reminders[0].sources], ['大厨 · 番茄炒蛋'])
   assert.equal(mealInfo(party, dishes, []).reminders.length, 0)
 })
+
+test('匿名离席记录按点单编号与按菜视图对应', () => {
+  const party = {opened: true, orders: [order(4, [], '', ''), order(3, [], '', '')]}
+  const names = dinerRows(party, []).map(row => row.name)
+  assert.deepEqual(names, ['点单 #4', '点单 #3'])
+  assert.deepEqual(names, mealInfo(party, []).byDish.get(1).requests.map(r => r.who))
+})

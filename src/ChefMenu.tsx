@@ -27,6 +27,11 @@ import {
 } from './mealPreferences'
 import './chef.css'
 
+export function DishThumb({ dish }: { dish?: Dish }) {
+  if (!dish || (!dish.art && !dish.url)) return null
+  return <div className="kitchen-thumb" aria-hidden="true"><Art {...dish} preview={240} /></div>
+}
+
 export function choices(m: Party) {
   const all = new Map<number, { id: number; name: string; count: number }>()
   for (const o of m.orders)
@@ -66,13 +71,23 @@ export function MealNotes({
   info,
   all = false,
   alertsOnly = false,
+  compact = false,
 }: {
   info: MealInfo
   all?: boolean
   alertsOnly?: boolean
+  compact?: boolean
 }) {
   const alerts = info.reminders.filter((r) => r.allergy)
   const avoid = info.reminders.filter((r) => !r.allergy)
+  const bySource = new Map<string, string[]>()
+  if (compact) for (const reminder of avoid) {
+    for (const source of reminder.sources) {
+      const texts = bySource.get(source) ?? []
+      texts.push(reminder.text)
+      bySource.set(source, texts)
+    }
+  }
   return (
     <>
       {alerts.length > 0 && (
@@ -89,7 +104,18 @@ export function MealNotes({
           ))}
         </section>
       )}
-      {!alertsOnly && avoid.length > 0 && (
+      {compact && avoid.length > 0 && (
+        <details className="avoid-summary">
+          <summary>
+            <b>本桌忌口</b>
+            <span>{avoid.map(r => r.text).join('、')}</span>
+          </summary>
+          {[...bySource].map(([source, texts]) => (
+            <div key={source}><b>{source}</b><span>{texts.join('、')}</span></div>
+          ))}
+        </details>
+      )}
+      {!compact && !alertsOnly && avoid.length > 0 && (
         <section className="food-reminders">
           <b>本桌忌口</b>
           {avoid.map((r) => (
@@ -467,7 +493,7 @@ export function ChefMenu({ meal, dash, menu, info, busy, change, changes }: {
         <b className="grow">准备做 {menu.length} 道 · {portions(menu)} 份</b>
         <button className="soft" disabled={busy} onClick={() => browse(true)}><Plus size={16}/> 添加菜品</button>
       </div>
-      <MealNotes info={info} all />
+      <MealNotes info={info} all compact />
       {!menu.length && <p className="muted">客人点的菜会自动加入，也可以先添加菜品。</p>}
       {menu.map(item => {
         const { id, name, servings } = item
@@ -479,21 +505,24 @@ export function ChefMenu({ meal, dash, menu, info, busy, change, changes }: {
           <article className="menu-entry" key={id}>
             <div className="line">
               <button className="menu-name grow" disabled={busy} onClick={() => edit(dish)}>
-                <b>{name} <Pencil size={13}/></b>
-                <small>{count ? count + ' 人想吃' : item.requested ? '已无人点选' : '大厨加菜'}
-                  {count && edited.has(id) ? ' · 已调整' : ''}
-                  {changes.has(id) && ' · 点单有更新'}
-                </small>
+                <DishThumb dish={dish} />
+                <div className="grow">
+                  <b>{name} <Pencil size={13}/></b>
+                  <small>{count ? count + ' 人想吃' : item.requested ? '已无人点选' : '大厨加菜'}
+                    {count && edited.has(id) ? ' · 已调整' : ''}
+                    {changes.has(id) && ' · 点单有更新'}
+                  </small>
+                </div>
               </button>
               {item.variants?.length ?
                 <button className="link" disabled={busy} onClick={() => edit(dish)}>{item.variants.length} 种做法 · {servings} 份</button> :
                 <Stepper name={name} value={servings} min={busy ? servings : 0} max={busy ? servings : 99}
                   change={n => n ? change(id, 'set', { id, servings: n, answers: item.answers, note: item.note }) : change(id, 'skip')} />}
             </div>
-            {preferences && <small>客人偏好 · {preferences}</small>}
             {warning && <div className="taste-warning">{warning}</div>}
             <RecipeLines item={item}/>
             <div className="line menu-tools">
+              {preferences && <span className="grow">{preferences}</span>}
               {edited.has(id) && count > 0 && <button className="link" disabled={busy}
                 onClick={() => change(id, 'auto')}>恢复自动</button>}
               <button className="link" disabled={busy} onClick={() => change(id, 'skip')}>{count ? '暂不做' : '移除'}</button>

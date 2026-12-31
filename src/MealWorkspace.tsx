@@ -173,7 +173,7 @@ export function MealWorkspace({
       </nav>
       <section className="panel table-work">
         {step === '点单' ? (
-          <MealOrders meal={m} people={people} info={info} dishes={dishes} />
+          <MealOrders catalog={dash.dishes} meal={m} people={people} info={info} dishes={dishes} />
         ) : step === '菜单' ? (
           <>
             {!!changes.size && <div className="line menu-changes">
