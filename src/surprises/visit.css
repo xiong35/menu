@@ -19,7 +19,7 @@
   filter: drop-shadow(0 1px 1px #27140440);
 }
 .doupi {
-  filter: drop-shadow(0 3px 2px #2c1b0e33);
+  filter: drop-shadow(0 4px 5px rgba(20, 20, 20, 0.14));
 }
 body:has(dialog[open]) .pinned-dishes {
   display: none;
@@ -43,28 +43,23 @@ body:has(dialog[open]) .pinned-dishes {
   overflow: hidden;
   background: white;
   box-shadow:
-    0 6px 15px #1c140f38,
-    0 0 0 2px white;
+    0 6px 18px rgba(20, 20, 20, 0.16),
+    0 0 0 1.5px #ffffff;
+}
+:is([data-skin='draft'], [data-skin='pop']) .tossed-dish {
+  box-shadow:
+    0 6px 18px rgba(20, 20, 20, 0.14),
+    0 0 0 1px rgba(20, 20, 20, 0.2);
 }
 .paw-spark {
-  width: 42px;
-  height: 42px;
+  width: 48px;
+  height: 48px;
   opacity: 0;
-  background: #ffbd21;
-  clip-path: polygon(
-    50% 0,
-    57% 36%,
-    92% 8%,
-    68% 44%,
-    100% 54%,
-    64% 60%,
-    80% 96%,
-    51% 69%,
-    34% 100%,
-    36% 65%,
-    0 77%,
-    28% 51%,
-    1% 25%,
-    40% 35%
-  );
+  display: grid;
+  place-items: center;
+}
+.paw-spark svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }

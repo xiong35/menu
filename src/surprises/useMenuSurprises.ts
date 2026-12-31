@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react'
+import type { SurpriseKind } from './visit'
 
 const preview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   ? new URLSearchParams(location.search).get('egg')
   : null
-const demo = preview === 'doupi' || preview === 'roach' ? preview : null
+const demo: SurpriseKind | null =
+  preview === 'doupi' ||
+  preview === 'doupi-line' ||
+  preview === 'doupi-orb' ||
+  preview === 'roach'
+    ? preview
+    : null
 
 export function useMenuSurprises(enabled: boolean, skin: string) {
   // The photos belong to the page, not to the short-lived visitor animation.
@@ -41,7 +48,7 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
 
     async function play() {
       const chance = Math.random()
-      const kind =
+      const kind: SurpriseKind | null =
         demo ?? (chance < 0.1 ? 'doupi' : chance < 0.35 ? 'roach' : null)
       if (
         !kind ||
@@ -55,11 +62,16 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
       try {
         const { visit } = await import('./visit')
         if (!controller.signal.aborted)
-          await visit(kind, controller.signal, (key, dish) => {
-            if (!pins.isConnected) document.body.append(pins)
-            pins.append(dish)
-            setTossed((previous) => new Set(previous).add(key))
-          })
+          await visit(
+            kind,
+            controller.signal,
+            (key, dish) => {
+              if (!pins.isConnected) document.body.append(pins)
+              pins.append(dish)
+              setTossed((previous) => new Set(previous).add(key))
+            },
+            skin,
+          )
       } catch {
         // A missing optional asset must not interrupt ordering.
       } finally {

@@ -1,19 +1,26 @@
 import type { PinPhoto } from './motion'
 import { crawl } from './roach'
-import { pounce } from './pounce'
+import { pounce, type DoupiVariant } from './pounce'
 import './visit.css'
 
+export type SurpriseKind = 'doupi' | 'doupi-line' | 'doupi-orb' | 'roach'
+
 export async function visit(
-  kind: 'doupi' | 'roach',
+  kind: SurpriseKind,
   signal: AbortSignal,
   pin: PinPhoto,
+  skin = 'classic',
 ) {
   const layer = document.createElement('div')
   layer.className = 'menu-visitor'
   layer.setAttribute('aria-hidden', 'true')
   layer.inert = true
+  const forced: DoupiVariant | undefined =
+    kind === 'doupi-line' ? 'line' : kind === 'doupi-orb' ? 'orb' : undefined
   const scene =
-    kind === 'doupi' ? await pounce(layer, signal, pin) : crawl(layer)
+    kind === 'roach'
+      ? crawl(layer)
+      : await pounce(layer, signal, pin, skin, forced)
   if (!scene || signal.aborted) return
   await new Promise<void>((resolve) => {
     let frame: number
