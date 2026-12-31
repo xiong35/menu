@@ -58,6 +58,8 @@ export type GuestData = Catalog & {
   meal: Omit<Meal, 'id'> | null
   counts: { id: number; count: number; name: string; aliases: string[] }[]
   total: number
+  participants?: number
+  ready?: number
 }
 export type Item = {
   id: number
@@ -85,7 +87,7 @@ export type Party = Meal & {
   revision: number
   created_by: 'legacy' | 'guest' | 'chef'
   last_activity_at: number | null
-  participants: { alias: string; ready: number; order_id: number | null }[]
+  participants: { id: number; alias: string; ready: number; order_id: number | null }[]
   orders: Receipt[]
   shopping: Ingredient[]
   plan: (Serving & { name: string; ingredients?: Ingredient[] })[]

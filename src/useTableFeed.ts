@@ -19,6 +19,7 @@ export type Table = {
     added?: number[]
   }
   participants: number
+  activeIds: number[]
   ready: number
   counts: GuestData['counts']
   total: number
@@ -30,7 +31,10 @@ export function useTableFeed(
   token: string,
   onChange: (event: Table | { roach: string; actor: number }) => void,
   onRemoved: () => void,
+  onReconnect?: () => void,
 ) {
+  const reconnect = useRef(onReconnect)
+  reconnect.current = onReconnect
   const removed = useRef(onRemoved)
   removed.current = onRemoved
   const notify = useRef(onChange)
@@ -40,6 +44,8 @@ export function useTableFeed(
     if (!token) return
     let gone = false
     let revision = -1
+    let roster = ''
+    let disconnected = false
     let stop = () => {}
     const path = 'tables/' + encodeURIComponent(token)
     function connect() {
@@ -58,8 +64,16 @@ export function useTableFeed(
         removed.current()
       }
       function receive(table: Table) {
-        if (!active || table.revision <= revision) return
-        if (revision >= 0) notify.current(table)
+        if (!active || table.revision < revision) return
+        if (disconnected) {
+          disconnected = false
+          reconnect.current?.()
+        }
+        const next = table.activeIds?.join(',') ?? ''
+        if (table.revision === revision && next === roster) return
+        // A change in presence must not replay the last order toast.
+        if (revision >= 0 && table.revision > revision) notify.current(table)
+        roster = next
         revision = table.revision
         setLatest({ token, table })
       }
@@ -70,6 +84,7 @@ export function useTableFeed(
           receive(await api<Table>(path))
         } catch (e) {
           if (e instanceof ApiError && e.status === 404) unavailable()
+          else if (active) disconnected = true
         } finally {
           polling = false
         }

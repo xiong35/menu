@@ -393,7 +393,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const currentMeal = table ? { ...table.meal, token: invite } : data.meal
   const meal = currentMeal && !remaining ? { ...currentMeal, opened: false } : currentMeal
   const counts = table?.counts ?? data.counts
-  const total = table?.participants ?? data.total
+  const total = table?.participants ?? data.participants ?? data.total
   const visible = counts.filter(
     (c) =>
       !rankFilter || cart.some((x) => x.id === c.id) === (rankFilter === 1),
@@ -656,7 +656,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
                 <h2>
                   大家想吃{' '}
                   <small>
-                    {total} 人参与 · {table?.ready ?? data.total} 人点好 ·{' '}
+                    {total} 人参与 · {table?.ready ?? data.ready ?? data.total} 人点好 ·{' '}
                     {counts.length} 道菜
                   </small>
                 </h2>

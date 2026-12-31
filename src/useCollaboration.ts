@@ -58,6 +58,7 @@ export function useCollaboration(
   const retry = useRef(0)
   const cooling = useRef(false)
   const joining = useRef(false)
+  const lastSeen = useRef(0)
   useEffect(() => {
     if (muted || !active) announce(null)
   }, [muted, active, announce])
@@ -82,8 +83,27 @@ export function useCollaboration(
       } else if (!muted && (latest.current || !event?.actor)) announce(summary)
     },
     () => setRemoved(true),
+    reportActivity,
   )
   const opened = table?.meal.opened
+  // An idle tab (even with a healthy event stream) must not keep a seat alive.
+  // Activity only sends the editor proof, never a draft or a menu request.
+  function reportActivity() {
+    const now = Date.now()
+    if (
+      document.hidden ||
+      !latest.current ||
+      opened === false ||
+      removed ||
+      now - lastSeen.current < 30_000
+    )
+      return
+    lastSeen.current = now
+    void api(path + '/presence', { editor: editor.current }).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) setRemoved(true)
+      else if (e instanceof ApiError && e.status === 409) setError(e.message)
+    })
+  }
   async function stomp() {
     if (!dishes) return
     const alias =
@@ -208,6 +228,7 @@ export function useCollaboration(
         alias:
           savedGuestAlias() ?? guestAlias(dishes, await loadAliasPrefixes()),
       })
+      lastSeen.current = Date.now()
       accept(server)
       if (!draft.current) {
         const saved = localStorage.getItem(draftKey)
@@ -241,12 +262,37 @@ export function useCollaboration(
     }
   }
   useEffect(() => {
-    if (!active || !token || opened === false) return
-    if (!latest.current || !draft.current) void join()
-    const online = () => (draft.current ? void flush() : void join())
+    if (!active || !token || opened === false || removed) return
+    const online = () => {
+      if (!document.hidden) {
+        if (draft.current) void flush()
+        else void join()
+      }
+    }
+    const resume = () => {
+      if (!latest.current) online()
+      else reportActivity()
+    }
+    if (!document.hidden && (!latest.current || !draft.current)) void join()
     window.addEventListener('online', online)
-    return () => window.removeEventListener('online', online)
-  }, [active, token, opened === false])
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('focus', resume)
+    const events = ['pointerdown', 'keydown', 'scroll']
+    for (const event of events)
+      document.addEventListener(event, reportActivity, {
+        capture: true,
+        passive: true,
+      })
+    return () => {
+      window.removeEventListener('online', online)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('focus', resume)
+      for (const event of events)
+        document.removeEventListener(event, reportActivity, true)
+    }
+  }, [active, token, opened === false, removed])
   useEffect(
     () => () => {
       clearTimeout(timer.current)

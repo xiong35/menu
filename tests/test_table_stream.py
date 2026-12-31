@@ -68,6 +68,13 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             streams.wake(1)
             event = await asyncio.wait_for(update, 2)
             self.assertEqual(json.loads(event.split("data: ")[1]), summary)
+            # A different roster with the same order revision still needs a frame.
+            summary.update(activeIds=[2])
+            update = asyncio.create_task(body.__anext__())
+            await asyncio.sleep(0)
+            streams.wake(1)
+            event = await asyncio.wait_for(update, 2)
+            self.assertEqual(json.loads(event.split("data: ")[1]), summary)
         finally:
             await body.aclose()
         self.assertFalse(streams.listeners)

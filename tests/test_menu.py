@@ -183,6 +183,57 @@ class MenuTest(unittest.TestCase):
         response = self.c.post("/api/tables/demo/join", json={"editor":"f"*64, "alias":"豆"*25})
         self.assertEqual(response.status_code, 422)
 
+    def test_inactive_guest_temporarily_leaves_without_changing_the_order(self):
+        self.login()
+        path = "/api/tables/demo"
+        who = {"editor": "a"*64}
+        start = main.lifecycle.now()
+        with patch.object(main.lifecycle, "now", return_value=start) as clock:
+            self.c.post(path+"/join", json=who).raise_for_status()
+            edit = dict(who, alias="小葱", mutation="e"*64, version=0,
+                        items=[{"id": 1}], note="少放糖", ready=False)
+            mine = self.c.post(path+"/selection", json=edit).json()
+            before = self.c.get(path).json()
+            deadline = before["meal"]["expiresAt"]
+            clock.return_value += 599
+            self.assertEqual(self.c.get(path).json()["participants"], 1)
+            clock.return_value += 1
+            away = self.c.get(path).json()
+            self.assertEqual((away["participants"], away["activeIds"], away["ready"]), (0, [], 0))
+            self.assertEqual(away["counts"], before["counts"])
+            self.assertEqual(away["revision"], before["revision"])
+            kitchen = self.c.get("/api/admin/data").json()["meals"][0]
+            self.assertEqual(kitchen["participants"], [])
+            self.assertEqual(kitchen["orders"][0]["note"], "少放糖")
+            self.assertEqual(self.c.get("/api/menu?token=demo").json()["participants"], 0)
+            self.assertEqual(self.c.post(path+"/presence", json={"editor": "b"*64}).status_code, 403)
+            with patch.object(main.streams, "wake") as wake:
+                self.c.post(path+"/presence", json=who).raise_for_status()
+                self.c.post(path+"/presence", json=who).raise_for_status()
+                wake.assert_called_once()
+            self.assertEqual(self.c.get(path).json(), before)
+            clock.return_value += 600
+            self.assertEqual(self.c.post(path+"/join", json=who).json(), mine)
+            self.assertEqual(self.c.get(path).json()["meal"]["expiresAt"], deadline)
+            self.assertEqual(self.c.get(path).json()["participants"], 1)
+
+    def test_only_active_guests_count_toward_progress(self):
+        path = "/api/tables/demo"
+        first, second = [{"editor": key*64} for key in "ab"]
+        with patch.object(main.lifecycle, "now", return_value=main.lifecycle.now()) as clock:
+            self.c.post(path+"/join", json=first).raise_for_status()
+            edit = dict(first, alias="豆皮", mutation="e"*64, version=0, items=[{"id": 1}], ready=True)
+            self.c.post(path+"/selection", json=edit).raise_for_status()
+            self.c.post(path+"/join", json=second).raise_for_status()
+            clock.return_value += 590
+            self.c.post(path+"/presence", json=second).raise_for_status()
+            clock.return_value += 10
+            table = self.c.get(path).json()
+            self.assertEqual((table["ready"], table["participants"], table["total"]), (0, 1, 1))
+            self.assertTrue(self.c.post(path+"/join", json=first).json()["ready"])
+            table = self.c.get(path).json()
+            self.assertEqual((table["ready"], table["participants"]), (1, 2))
+
     def test_roach_uses_table_identity_without_changing_orders(self):
         path = "/api/tables/demo"
         identity = {"editor": "a"*64}
@@ -315,6 +366,11 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.order("2").status_code, 409)
         self.assertTrue(self.order().json()["duplicate"])
         self.assertTrue(join(0).is_success)
+        with main.db(True) as c:
+            c.execute("UPDATE participants SET last_seen=0 WHERE editor=?", (main.digest(f"{0:064x}"),))
+        self.assertTrue(join(31).is_success)
+        self.assertEqual(join(0).status_code, 409)
+        self.assertEqual(self.c.get(path).json()["participants"], 30)
 
     @patch.object(main.limits, "clock", return_value=100)
     @patch.object(main, "MAIL", True)

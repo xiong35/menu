@@ -199,9 +199,12 @@ function Kitchen({ say }: { say: Message }) {
     return () => clearTimeout(id)
   }, [m, busy, plan, party])
   const needsReview = !!(m && updates && updates.revision > m.revision)
+  const activeIds = updates && updates.revision === m?.revision ? updates.activeIds : undefined
+  const people = (m?.participants ?? []).filter((p) => !activeIds || activeIds.includes(p.id))
+  const missingPeople = !!activeIds && activeIds.length > people.length
   useEffect(() => {
     // Never replace the version being reviewed in the chef editor.
-    if (!m || plan || busy || !needsReview) return
+    if (!m || plan || busy || (!needsReview && !missingPeople)) return
     let canceled = false
     const id = window.setTimeout(() => {
       api<Party>('admin/meals/' + m.id)
@@ -212,7 +215,7 @@ function Kitchen({ say }: { say: Message }) {
                 d && {
                   ...d,
                   meals: d.meals.map((row) =>
-                    row.id === next.id && next.revision > row.revision
+                    row.id === next.id && next.revision >= row.revision
                       ? next
                       : row,
                   ),
@@ -227,7 +230,7 @@ function Kitchen({ say }: { say: Message }) {
       canceled = true
       clearTimeout(id)
     }
-  }, [updates, m, plan, busy, needsReview])
+  }, [updates, m?.id, plan, busy, needsReview, missingPeople])
   function close() {
     if (!busy) {
       fail('')
@@ -592,15 +595,15 @@ function Kitchen({ say }: { say: Message }) {
               </div>
               <p className="muted">
                 {partySize(m.guests)} ·{' '}
-                {m.participants.length && updates
+                {m.opened && updates && updates.participants > 0
                   ? updates.ready + '/' + updates.participants + ' 人点好'
                   : m.orders.length + ' 份点单'}{' '}
                 · {requests.length} 道菜
               </p>
-              {!!m.participants.length && (
+              {m.opened && people.length > 0 && (
                 <div className="table-people" aria-label="点菜进度">
-                  {m.participants.map((person, i) => (
-                    <small className={person.ready ? 'done' : ''} key={i}>
+                  {people.map((person) => (
+                    <small className={person.ready ? 'done' : ''} key={person.id}>
                       <bdi>{person.alias}</bdi>
                       <span>· {person.ready ? '✓ 已点好' : '选菜中'}</span>
                     </small>

@@ -3,6 +3,8 @@ import hashlib
 import json
 from time import time
 
+from . import tables
+
 IDLE_SECONDS = 15 * 60
 
 
@@ -48,8 +50,8 @@ def schedule(c, meal, enabled, *, changed=True, has_items=True):
         cancel(c, meal)
         return
 
-    ready = not c.execute("SELECT 1 FROM participants WHERE meal=? AND ready=0 LIMIT 1",
-                          (meal,)).fetchone()
+    ready = not c.execute("SELECT 1 FROM participants WHERE meal=? AND ready=0 AND last_seen>? LIMIT 1",
+                          (meal, tables.cutoff())).fetchone()
     due = time() + (0 if ready else IDLE_SECONDS)
     if not changed:
         # A readiness toggle can expedite or defer a pending job, not reset its retries.

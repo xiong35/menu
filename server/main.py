@@ -106,6 +106,12 @@ def init():
         if c.execute("PRAGMA user_version").fetchone()[0] == 4:
             tables.migrate(c)
             c.execute("PRAGMA user_version=5")
+        # The v5 mail migration may already query the current participants.
+        if c.execute("PRAGMA user_version").fetchone()[0] < 8:
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            if not any(r["name"] == "last_seen" for r in c.execute("PRAGMA table_info(participants)")):
+                c.execute("ALTER TABLE participants ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0")
         if c.execute("PRAGMA user_version").fetchone()[0] == 5:
             # executescript may have committed the original BEGIN before running DDL.
             if not c.in_transaction:
@@ -117,6 +123,8 @@ def init():
                 c.execute("BEGIN IMMEDIATE")
             lifecycle.migrate(c)
             c.execute("PRAGMA user_version=7")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 7:
+            c.execute("PRAGMA user_version=8")
 
 
 def deliver(row):
@@ -395,7 +403,8 @@ def browse(token: str, request: Request):
             return dict(**data, quotes=active_quotes, meal=None, counts=[], total=0)
         table = tables.summary(c, m)
         return dict(**data, quotes=active_quotes, meal=dict(**table["meal"], token=token),
-                    counts=table["counts"], total=table["total"])
+                    counts=table["counts"], total=table["total"],
+                    participants=table["participants"], ready=table["ready"])
 
 
 def snapshot(dish, pick):
@@ -560,6 +569,23 @@ def table_events(token: str, request: Request):
     return streams.response(request, room, lambda: table_summary(token, request))
 
 
+def refresh_presence(c, request, member):
+    if tables.touch(c, request, member) and MAIL and not member["ready"]:
+        meal_mail.joined(c, member["meal"])
+
+
+@app.post("/api/tables/{token}/presence")
+def presence(token: str, request: Request, identity: Identity):
+    limits.take(("presence", request.state.visitor, 30, 60))
+    with db(True) as c:
+        m = meal_by_token(c, token, request)
+        member = tables.editor_row(c, m["id"], digest(identity.editor))
+        check(member, "请先加入饭局", 403)
+        check(m["opened"], "这顿饭已经截止点菜", 409)
+        refresh_presence(c, request, member)
+    return {"ok": True}
+
+
 @app.post("/api/tables/{token}/join")
 def join_table(token: str, request: Request, identity: JoinTable):
     key = digest(identity.editor)
@@ -574,6 +600,8 @@ def join_table(token: str, request: Request, identity: JoinTable):
             if MAIL:
                 meal_mail.joined(c, m["id"])
             tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
+        elif m["opened"]:
+            refresh_presence(c, request, member)
         return tables.private(c, member)
 
 
@@ -606,6 +634,7 @@ def edit_selection(token: str, request: Request, edit: OwnSelection):
         old = {item["id"]: item for item in json.loads(previous["items"])} if previous else {}
         items = order_items(c, edit.items)
         limits.selection(member, edit)
+        refresh_presence(c, request, member)
         added = [item for item in items if item["id"] not in old]
         now = int(time.time())
         if previous:
@@ -697,7 +726,7 @@ def read_meal(ident: int):
 def fill_meal(c, m, live):
     m.update(lifecycle.effective(m))
     m["revision"] = tables.state(c, m["id"])[0]
-    m["participants"] = [dict(row) for row in c.execute(
+    m["participants"] = tables.present(c, m["id"]) if live else [dict(row) for row in c.execute(
         "SELECT alias,ready,order_id FROM participants WHERE meal=? ORDER BY id", (m["id"],)
     )]
     if not live:

@@ -3,16 +3,17 @@ import asyncio
 import json
 import secrets
 from collections import defaultdict, deque
-from typing import Optional
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from . import lifecycle
 from .paths import ROOT
 from .rate_limits import RateLimited
 
 MAX_GUESTS = 30
+PRESENCE_SECONDS = 10 * 60
 PREFIX_FILE = ROOT / "src" / "alias-prefixes.json"
 
 
@@ -44,26 +45,47 @@ def state(c, meal):
     return (row["revision"], json.loads(row["activity"])) if row else (0, None)
 
 
+def cutoff():
+    return lifecycle.now() - PRESENCE_SECONDS
+
+
+def present(c, meal):
+    return [dict(row) for row in c.execute(
+        """SELECT id,alias,ready,order_id FROM participants
+           WHERE meal=? AND last_seen>? ORDER BY id""", (meal, cutoff()))]
+
+
+def touch(c, request, member):
+    """Presence must never invalidate an order or a chef's review."""
+    now = lifecycle.now()
+    returning = member["last_seen"] <= now - PRESENCE_SECONDS
+    if returning:
+        require_seat(c, member["meal"], member["id"])
+        request.state.changed_room = member["meal"]
+    c.execute("UPDATE participants SET last_seen=? WHERE id=?", (now, member["id"]))
+    return returning
+
+
 def summary(c, m):
     revision, activity = state(c, m["id"])
     counts = {}
-    total = ready = 0
+    total = legacy = 0
     # Legacy orders have a name but no participant row.
-    for row in c.execute("""SELECT o.items, coalesce(p.alias,o.name) AS alias, coalesce(p.ready,1) AS ready FROM orders o
+    for row in c.execute("""SELECT o.items, coalesce(p.alias,o.name) AS alias, p.id AS person FROM orders o
             LEFT JOIN participants p ON p.order_id=o.id WHERE o.meal=? ORDER BY o.id""", (m["id"],)):
         items = json.loads(row["items"])
         if not items:
             continue
         total += 1
-        ready += row["ready"]
+        legacy += row["person"] is None
         for item in items:
             count = counts.setdefault(item["id"], dict(id=item["id"], name=item["name"], count=0, aliases=[]))
             count["count"] += 1
             count["aliases"].append(row["alias"] or "匿名客人")
-    waiting = c.execute("""SELECT count(*) FROM participants p LEFT JOIN orders o ON p.order_id=o.id
-        WHERE p.meal=? AND (o.id IS NULL OR o.items='[]')""", (m["id"],)).fetchone()[0]
-    return dict(revision=revision, activity=activity, total=total, participants=total+waiting,
-                ready=ready, counts=sorted(counts.values(), key=lambda d: -d["count"]),
+    people = present(c, m["id"])
+    return dict(revision=revision, activity=activity, total=total, participants=legacy+len(people),
+                activeIds=[p["id"] for p in people], ready=legacy+sum(p["ready"] for p in people),
+                counts=sorted(counts.values(), key=lambda d: -d["count"]),
                 meal=dict(title=m["title"], starts=m["starts"], guests=m["guests"],
                           opened=bool(m["opened"]), expiresAt=m["expiresAt"]))
 
@@ -87,12 +109,14 @@ def editor_row(c, meal, key):
     return c.execute("SELECT * FROM participants WHERE meal=? AND editor=?", (meal, key)).fetchone()
 
 
-def require_seat(c, meal):
-    # Under BEGIN IMMEDIATE, count empty seats claimed by editors and legacy orders once.
+def require_seat(c, meal, returning_id=0):
+    # Keep a seat for a saved order, but release empty seats after inactivity.
     seats = c.execute("""SELECT
-        (SELECT count(*) FROM participants WHERE meal=?) +
+        (SELECT count(*) FROM participants p LEFT JOIN orders o ON o.id=p.order_id
+            WHERE p.meal=? AND p.id!=? AND (p.last_seen>? OR o.items!='[]' OR o.note!='')) +
         (SELECT count(*) FROM orders o WHERE meal=? AND NOT EXISTS
-            (SELECT 1 FROM participants p WHERE p.order_id=o.id))""", (meal, meal)).fetchone()[0]
+            (SELECT 1 FROM participants p WHERE p.order_id=o.id))""",
+        (meal, returning_id, cutoff(), meal)).fetchone()[0]
     if seats >= MAX_GUESTS:
         raise HTTPException(409, f"这桌已满 {MAX_GUESTS} 人，请另开一桌")
 
@@ -111,8 +135,8 @@ def join(c, meal, key, alias, order_id=None, ready=False):
     while name in used:
         suffix += 1
         name = alias[:24-len(str(suffix))] + str(suffix)
-    c.execute("INSERT INTO participants(meal,editor,alias,order_id,ready) VALUES(?,?,?,?,?)",
-              (meal, key, name, order_id, ready))
+    c.execute("INSERT INTO participants(meal,editor,alias,order_id,ready,ever_ready,last_seen) VALUES(?,?,?,?,?,?,?)",
+              (meal, key, name, order_id, ready, ready, lifecycle.now()))
     return editor_row(c, meal, key)
 
 
@@ -180,7 +204,7 @@ class Streams:
             changed = asyncio.Event()
             notices = deque(maxlen=3)
             self.listeners[room][changed] = notices
-            last: Optional[int] = None
+            last = None
             try:
                 while not await request.is_disconnected():
                     changed.clear()
@@ -195,9 +219,10 @@ class Streams:
                             raise
                         yield "event: removed\ndata: {}\n\n"
                         return
-                    if data["revision"] != last:
-                        last = data["revision"]
-                        yield f"id: {last}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    snapshot = (data["revision"], data.get("activeIds"))
+                    if snapshot != last:
+                        last = snapshot
+                        yield f"id: {data['revision']}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
                     else:
                         yield ": ping\n\n"
                     try:
