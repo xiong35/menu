@@ -6,6 +6,7 @@ import {
   Split,
   TriangleAlert,
 } from 'lucide-react'
+import { dishReview } from './liveMenu'
 import { Art } from './Art'
 import { DishAction, DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
@@ -218,6 +219,7 @@ function Stepper({
 }
 
 function ChefDish({
+  meal,
   dish: d,
   info,
   item,
@@ -225,6 +227,7 @@ function ChefDish({
   busy,
   done,
 }: {
+  meal: Party
   dish: Dish
   info: MealInfo
   item?: Serving
@@ -232,6 +235,11 @@ function ChefDish({
   busy: boolean
   done: (s?: Serving) => void
 }) {
+  const review = dishReview(meal, d.id)
+  const [decision] = useState(review.decision)
+  const [checked, acknowledge] = useState(review.guests)
+  const conflict = decision !== review.decision
+  const needsReview = checked !== review.guests
   const [initial] = useState<Preparation[]>(() =>
     item?.variants?.length
       ? item.variants
@@ -320,7 +328,13 @@ function ChefDish({
           )}
         </div>
         {d.memo && <p>{d.memo}</p>}
-        <MealNotes info={info} alertsOnly />
+        <MealNotes info={info} all />
+        {needsReview && !conflict && (
+          <div role="alert" className="menu-changes">
+            客人点单或留言有变，草稿已保留。请核对最新口味和忌口。
+            {!requested && <p>当前无人点这道菜，保存后仍会加入菜单。</p>}
+          </div>
+        )}
         {requested && (
           <section className="meal-notes">
             <b>客人怎么点的</b>
@@ -403,17 +417,27 @@ function ChefDish({
           />
         </label>
       </div>
-      <footer>
-        {item && (
-          <button className="soft" disabled={busy} onClick={() => done()}>
-            {split ? '移除整道菜' : '移除'}
+      {conflict ? (
+        <footer role="alert">其他设备已调整这道菜。请关闭后重新打开，核对最新做法。</footer>
+      ) : needsReview ? (
+        <footer>
+          <button className="primary grow" disabled={busy} onClick={() => acknowledge(review.guests)}>
+            已核对最新点单，继续编辑
           </button>
-        )}
-        <button className="primary grow" disabled={busy} onClick={finish}>
-          {item ? '保存修改' : '加入菜单'}
-          {split ? ' · 共 ' + total + ' 份' : ''}
-        </button>
-      </footer>
+        </footer>
+      ) : (
+        <footer>
+          {item && (
+            <button className="soft" disabled={busy} onClick={() => done()}>
+              {split ? '移除整道菜' : '移除'}
+            </button>
+          )}
+          <button className="primary grow" disabled={busy} onClick={finish}>
+            {item ? '保存修改' : '加入菜单'}
+            {split ? ' · 共 ' + total + ' 份' : ''}
+          </button>
+        </footer>
+      )}
     </Sheet>
   )
 }
@@ -500,7 +524,7 @@ export function ChefMenu({ meal, dash, menu, info, busy, change, changes }: {
             }} />
         </div>
       </Sheet>}
-      {current && <ChefDish dish={current} info={info} item={find(current.id)} busy={busy}
+      {current && <ChefDish meal={meal} dish={current} info={info} item={find(current.id)} busy={busy}
         close={() => edit(undefined)} done={async value => {
           if (await change(current.id, value ? 'set' : 'skip', value)) edit(undefined)
         }} />}

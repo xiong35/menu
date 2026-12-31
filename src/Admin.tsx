@@ -243,6 +243,9 @@ function Kitchen({ say }: { say: Message }) {
       return true
     } catch (e) {
       fail((e as Error).message)
+      if (e instanceof ApiError && e.status === 409 &&
+          (url.startsWith('menu/') || url.startsWith('purchases/')))
+        await reloadAfterSave()
       if (!edit && !party && !manageDish) say((e as Error).message)
       return false
     } finally {

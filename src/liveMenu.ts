@@ -51,3 +51,17 @@ export function shoppingFor(plan: Party['plan'], purchases: Ingredient[]) {
   }
   return { items: [...totals.values()], extra }
 }
+
+// Compare the saved decision separately from guest demand. An automatic dish
+// disappearing is a guest change, not another chef editing the draft.
+export function dishReview(meal: Party, id: number) {
+  const manual = meal.plan.find(row => row.id === id)
+  const requests = meal.orders.flatMap(order => {
+    const item = order.items.find(row => row.id === id)
+    return item || order.note ? [[order.id, order.name, order.note, item]] : []
+  })
+  return {
+    decision: JSON.stringify([manual, meal.excluded.includes(id)]),
+    guests: JSON.stringify(requests),
+  }
+}
