@@ -237,6 +237,8 @@ async def protect(request: Request, call_next):
                         secure=not DEMO, httponly=True, samesite="lax")
     if resp.status_code < 300 and hasattr(request.state, "changed_room"):
         streams.wake(request.state.changed_room)
+    if resp.status_code < 300 and hasattr(request.state, "stomp"):
+        streams.stomp(*request.state.stomp)
     if (request.method in ("POST", "DELETE") and 200 <= resp.status_code < 300
             and re.fullmatch(r"/api/admin/(categories|dishes|availability|ingredients|quotes)/[0-9]+",
                              request.url.path)):
@@ -532,6 +534,18 @@ def join_table(token: str, request: Request, identity: JoinTable):
                 meal_mail.joined(c, m["id"])
             tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
         return tables.private(c, member)
+
+
+@app.post("/api/tables/{token}/roach")
+def stomp_roach(token: str, request: Request, identity: Identity):
+    with db() as c:
+        m = meal_by_token(c, token, request)
+        member = tables.editor_row(c, m["id"], digest(identity.editor))
+        check(member, "请先加入饭局", 403)
+        check(m["opened"], "这顿饭已经截止点菜", 409)
+        limits.take(("roach", member["id"], 1, 3))
+        request.state.stomp = (m["id"], member["id"], member["alias"])
+    return {"ok": True}
 
 
 @app.post("/api/tables/{token}/selection")

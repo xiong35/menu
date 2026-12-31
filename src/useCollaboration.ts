@@ -61,6 +61,11 @@ export function useCollaboration(
     if (muted || !active) announce(null)
   }, [muted, active, announce])
   const table = useTableFeed(active ? token : '', (summary) => {
+    if ('roach' in summary) {
+      if (!muted && latest.current && summary.actor !== latest.current.id)
+        announce(summary)
+      return
+    }
     const event = summary.activity
     if (event?.actor && event.actor === latest.current?.id) {
       if (
@@ -74,6 +79,18 @@ export function useCollaboration(
     } else if (!muted && (latest.current || !event?.actor)) announce(summary)
   })
   const opened = table?.meal.opened
+  async function stomp() {
+    if (!dishes) return
+    const alias =
+      mine?.alias ??
+      savedGuestAlias() ??
+      guestAlias(dishes, await loadAliasPrefixes())
+    announce({ roach: alias })
+    if (token && mine && opened !== false) {
+      // Cosmetic events are best effort, never queue them with order edits.
+      void api(path + '/roach', { editor: editor.current }).catch(() => {})
+    }
+  }
   function remember(value?: Pending) {
     const before = draft.current
     draft.current = value
@@ -166,7 +183,13 @@ export function useCollaboration(
   )
 
   async function join(discard = false) {
-    if (!token || !dishes || joining.current || sending.current || cooling.current)
+    if (
+      !token ||
+      !dishes ||
+      joining.current ||
+      sending.current ||
+      cooling.current
+    )
       return
     joining.current = true
     clearTimeout(retry.current)
@@ -248,6 +271,7 @@ export function useCollaboration(
     table,
     mine,
     selection: pending || mine,
+    stomp,
     change,
     saving: !!pending,
     slow,

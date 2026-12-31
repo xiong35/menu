@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SurpriseKind } from './visit'
 
 const preview = new URLSearchParams(location.search).get('egg')
@@ -10,7 +10,13 @@ const demo: SurpriseKind | null =
     ? preview
     : null
 
-export function useMenuSurprises(enabled: boolean, skin: string) {
+export function useMenuSurprises(
+  enabled: boolean,
+  skin: string,
+  onStomp: () => void,
+) {
+  const stomp = useRef(onStomp)
+  stomp.current = onStomp
   // The photos belong to the page, not to the short-lived visitor animation.
   const [tossed, setTossed] = useState<ReadonlySet<string>>(() => new Set())
   const [pins] = useState(() => {
@@ -71,8 +77,8 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
       run = controller
       try {
         const { visit } = await import('./visit')
-        if (!controller.signal.aborted)
-          await visit(
+        if (!controller.signal.aborted) {
+          const stomped = await visit(
             kind,
             controller.signal,
             (key, dish) => {
@@ -93,6 +99,8 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
             },
             skin,
           )
+          if (stomped) stomp.current()
+        }
       } catch {
         // A missing optional asset must not interrupt ordering.
       } finally {

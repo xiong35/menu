@@ -2,7 +2,7 @@
 import asyncio
 import json
 import secrets
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import Optional
 
 from fastapi import HTTPException
@@ -138,7 +138,7 @@ class Streams:
     """One ASGI worker. Wake listeners after commit, never hold a DB connection while waiting."""
 
     def __init__(self):
-        self.listeners = defaultdict(set)
+        self.listeners = defaultdict(dict)
         self.connections = {}
         self.total = 0
 
@@ -146,18 +146,28 @@ class Streams:
         for event in self.listeners.get(room, ()):
             event.set()
 
+    def stomp(self, room, actor, alias):
+        # Live only. No replay, order mutation or kitchen revision change.
+        data = json.dumps(dict(actor=actor, alias=alias), ensure_ascii=False)
+        for event, notices in self.listeners.get(room, {}).items():
+            notices.append(f"event: roach\ndata: {data}\n\n")
+            event.set()
+
     def response(self, request, room, read):
         ip = request.client.host if request.client else ""
 
         async def stream():
             changed = asyncio.Event()
-            self.listeners[room].add(changed)
+            notices = deque(maxlen=3)
+            self.listeners[room][changed] = notices
             last: Optional[int] = None
             try:
                 while not await request.is_disconnected():
                     changed.clear()
                     if not request.app.state.ops.allowed(request.client.host if request.client else ""):
                         return
+                    while notices:
+                        yield notices.popleft()
                     data = await run_in_threadpool(read)
                     if data["revision"] != last:
                         last = data["revision"]
@@ -169,7 +179,7 @@ class Streams:
                     except asyncio.TimeoutError:
                         pass
             finally:
-                self.listeners[room].discard(changed)
+                del self.listeners[room][changed]
                 if not self.listeners[room]:
                     del self.listeners[room]
 

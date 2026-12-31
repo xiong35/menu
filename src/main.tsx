@@ -290,6 +290,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       !(skin === 'classic' && filters.searching) &&
       !error,
     skin,
+    live.stomp,
   )
   // Keep the catalogue stable while typing in the checkout form.
   const updateCart = useCallback(

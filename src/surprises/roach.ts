@@ -56,16 +56,23 @@ function pixels(ctx: CanvasRenderingContext2D, step: number) {
 }
 
 export function crawl(layer: HTMLElement): Scene {
+  const target = document.createElement('button')
+  target.type = 'button'
+  target.className = 'roach-target'
+  target.setAttribute('aria-label', '踩死蟑螂')
+  // Keep a press on the moving target until release. Scrolling still cancels it.
+  target.onpointerdown = (event) => target.setPointerCapture(event.pointerId)
   const bug = document.createElement('canvas')
   bug.width = 26
   bug.height = 17
   bug.className = 'pixel-roach'
-  layer.append(bug)
+  target.append(bug)
+  layer.append(target)
   const ctx = bug.getContext('2d')!
   const direction = Math.random() < 0.5 ? -1 : 1
   const base = innerHeight * (0.36 + Math.random() * 0.28)
   const turn = Math.random() < 0.5 ? -1 : 1
-  const duration = Math.min(3900, 1700 + innerWidth * 1.25)
+  const duration = Math.min(7800, 3400 + innerWidth * 2.5)
   let last = -1
   return {
     draw(ms) {
@@ -75,14 +82,14 @@ export function crawl(layer: HTMLElement): Scene {
       const first = clamp(t / 0.38)
       const second = clamp((t - 0.49) / 0.51)
       const distance = 0.44 * first + 0.56 * second
-      const step = Math.floor(ms / 65)
+      const step = Math.floor(ms / 95)
       if (step !== last) {
         pixels(ctx, step)
         last = step
       }
       const x = mix(
-        -36,
-        innerWidth + 10,
+        -24,
+        innerWidth + 24,
         direction === 1 ? distance : 1 - distance,
       )
       const y =
@@ -90,7 +97,8 @@ export function crawl(layer: HTMLElement): Scene {
       const angle =
         turn * mix(12, -16, clamp((t - 0.42) * 18)) +
         Math.cos(distance * 19) * 6
-      bug.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) scaleX(${direction}) rotate(${angle}deg)`
+      target.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%, -50%)`
+      bug.style.transform = `scaleX(${direction}) rotate(${angle}deg)`
       return true
     },
   }

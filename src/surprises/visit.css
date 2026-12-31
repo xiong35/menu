@@ -14,7 +14,15 @@
   pointer-events: none;
   will-change: transform;
 }
+.menu-visitor > .roach-target {
+  width: 48px;
+  height: 44px;
+  pointer-events: auto;
+  transition: none;
+  cursor: crosshair;
+}
 .pixel-roach {
+  pointer-events: none;
   image-rendering: pixelated;
   filter: drop-shadow(0 1px 1px #27140440);
 }

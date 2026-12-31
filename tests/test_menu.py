@@ -183,6 +183,19 @@ class MenuTest(unittest.TestCase):
         response = self.c.post("/api/tables/demo/join", json={"editor":"f"*64, "alias":"豆"*25})
         self.assertEqual(response.status_code, 422)
 
+    def test_roach_uses_table_identity_without_changing_orders(self):
+        path = "/api/tables/demo"
+        identity = {"editor": "a"*64}
+        member = self.c.post(path+"/join", json=dict(identity, alias="小葱")).json()
+        before = self.c.get(path).json()
+        with patch.object(main.streams, "stomp") as broadcast:
+            self.assertEqual(self.c.post(path+"/roach", json={"editor": "b"*64}).status_code, 403)
+            result = self.c.post(path+"/roach", json=dict(identity, alias="冒名"))
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(self.c.post(path+"/roach", json=identity).status_code, 429)
+            broadcast.assert_called_once_with(unittest.mock.ANY, member["id"], "小葱")
+        self.assertEqual(self.c.get(path).json(), before)
+
     def test_shared_table_ownership_retries_and_privacy(self):
         start = {"proof":"1"*64, "editor":"a"*64, "items":[], "name":"小熊"}
         table = self.c.post("/api/tables", json=start).json()

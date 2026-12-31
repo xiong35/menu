@@ -8,6 +8,7 @@ import {
 import { createPortal } from 'react-dom'
 import {
   BookOpen,
+  BugOff,
   Check,
   ChefHat,
   ConciergeBell,
@@ -44,6 +45,7 @@ function Toast({
 }
 
 const activityIcons = {
+  roach: BugOff,
   info: Info,
   selection: ConciergeBell,
   joined: Users,
@@ -62,7 +64,7 @@ type Notice = {
   added?: number
 }
 
-export type Announce = (table: Table | null) => void
+export type Announce = (table: Table | { roach: string } | null) => void
 
 export function useToasts() {
   const [toasts, setToasts] = useState<Notice[]>([])
@@ -104,16 +106,23 @@ export function useToasts() {
       )
       return
     }
-    const event = table.activity
     if (
-      !event ||
       document.hidden ||
       document.querySelector('dialog[open], input:focus, textarea:focus')
     )
       return
-    const { actor, alias = '同桌', kind, added } = event
     const now = Date.now()
     const notice = { id: ++sequence.current, expires: now + 3000 }
+    if ('roach' in table) {
+      const alias = table.roach
+      setToasts((items) => [
+        ...items.slice(-2),
+        { ...notice, kind: 'roach', alias, text: '踩死了一只蟑螂' },
+      ])
+      return
+    }
+    if (!table.activity) return
+    const { actor, alias = '同桌', kind, added } = table.activity
     if (kind === 'selection' && actor && added?.length) {
       const dish = table.counts.find((c) => c.id === added[0])
       if (!dish) return

@@ -13,8 +13,10 @@ export async function visit(
 ) {
   const layer = document.createElement('div')
   layer.className = 'menu-visitor'
-  layer.setAttribute('aria-hidden', 'true')
-  layer.inert = true
+  if (kind !== 'roach') {
+    layer.setAttribute('aria-hidden', 'true')
+    layer.inert = true
+  }
   const forced: DoupiVariant | undefined =
     kind === 'doupi-line' ? 'line' : kind === 'doupi-orb' ? 'orb' : undefined
   const scene =
@@ -22,15 +24,16 @@ export async function visit(
       ? crawl(layer)
       : await pounce(layer, signal, pin, skin, forced)
   if (!scene || signal.aborted) return
-  await new Promise<void>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     let frame: number
+    let stomped = false
     const start = performance.now()
     function finish() {
       cancelAnimationFrame(frame)
       signal.removeEventListener('abort', finish)
       window.removeEventListener('resize', finish)
       layer.remove()
-      resolve()
+      resolve(stomped)
     }
     function animate(time: number) {
       if (
@@ -45,6 +48,13 @@ export async function visit(
     }
     signal.addEventListener('abort', finish, { once: true })
     window.addEventListener('resize', finish, { once: true })
+    if (kind === 'roach') {
+      scene.draw(0)
+      layer.onclick = () => {
+        stomped = true
+        finish()
+      }
+    }
     document.body.append(layer)
     frame = requestAnimationFrame(animate)
   })

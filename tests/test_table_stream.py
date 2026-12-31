@@ -54,6 +54,12 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         try:
             first = await body.__anext__()
             self.assertTrue(first.startswith("id: 3\ndata: "))
+            streams.stomp(2, 7, "其他桌")
+            streams.stomp(1, 8, "小葱")
+            notice = await asyncio.wait_for(body.__anext__(), 2)
+            self.assertTrue(notice.startswith("event: roach\ndata: "))
+            self.assertEqual(json.loads(notice.split("data: ")[1]), {"actor": 8, "alias": "小葱"})
+            self.assertEqual(await body.__anext__(), ": ping\n\n")
             summary.update(revision=4, total=2)
             update = asyncio.create_task(body.__anext__())
             await asyncio.sleep(0)

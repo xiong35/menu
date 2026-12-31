@@ -25,8 +25,11 @@ export type Table = {
   meal: Omit<NonNullable<GuestData['meal']>, 'token'>
 }
 
-// Each message is a complete public summary, so a reconnect need not replay old notices.
-export function useTableFeed(token: string, onChange: (t: Table) => void) {
+// Only snapshots update table state. Live notices are never replayed on reconnect.
+export function useTableFeed(
+  token: string,
+  onChange: (event: Table | { roach: string; actor: number }) => void,
+) {
   const notify = useRef(onChange)
   notify.current = onChange
   const [latest, setLatest] = useState<{ token: string; table: Table }>()
@@ -72,6 +75,11 @@ export function useTableFeed(token: string, onChange: (t: Table) => void) {
           withCredentials: true,
         })
         timer = window.setTimeout(fallback, 4500)
+        stream.addEventListener('roach', ({ data }) => {
+          if (!active) return
+          const { actor, alias } = JSON.parse(data)
+          notify.current({ roach: alias, actor })
+        })
         stream.onmessage = ({ data }) => {
           clearTimeout(timer)
           clearInterval(interval)
