@@ -487,6 +487,20 @@ class MenuTest(unittest.TestCase):
         payload = dict(proof=proof * 64, items=items or [{"id": 1}], **extra)
         return self.c.post("/api/orders/" + token, json=payload)
 
+    def test_allergy_note_survives_removing_last_dish_until_cleared(self):
+        self.login()
+        path = "/api/tables/demo"
+        who = dict(editor="a"*64, alias="小云")
+        self.c.post(path+"/join", json=who).raise_for_status()
+        for version, items, note in [(0, [{"id": 1}], "花生过敏"), (1, [], "花生过敏"), (2, [], "")]:
+            edit = dict(who, items=items, note=note, ready=False, version=version,
+                        mutation=str(version)*64)
+            self.c.post(path+"/selection", json=edit).raise_for_status()
+            for meal in (self.data()["meals"][0], self.c.get("/api/admin/meals/1").json()):
+                self.assertEqual([o["note"] for o in meal["orders"]], [note] if note else [])
+                if not items:
+                    self.assertFalse(any(o["items"] for o in meal["orders"]))
+
     def test_live_menu_and_purchases_survive_new_orders_and_closure(self):
         self.login()
         self.order()

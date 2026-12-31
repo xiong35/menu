@@ -762,7 +762,7 @@ def fill_meal(c, m, live):
     m["shopping"] = json.loads(m["shopping"])
     rows = c.execute(
         """SELECT id,name,note,items,updated FROM orders
-        WHERE meal=? AND items!='[]' ORDER BY id DESC""",
+        WHERE meal=? AND (items!='[]' OR coalesce(note,'')!='') ORDER BY id DESC""",
         (m["id"],),
     )
     m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
