@@ -55,6 +55,7 @@ export function useCollaboration(
   const sending = useRef(false)
   const timer = useRef(0)
   const retry = useRef(0)
+  const cooling = useRef(false)
   const joining = useRef(false)
   useEffect(() => {
     if (muted || !active) announce(null)
@@ -94,9 +95,19 @@ export function useCollaboration(
     setError('')
     setConflict(false)
   }
+  function backoff(e: ApiError, resume: () => void) {
+    const delay = Math.max(1, e.retryAfter) * 1000
+    cooling.current = true
+    setError(`操作较快，${e.retryAfter} 秒后自动重试`)
+    retry.current = window.setTimeout(() => {
+      cooling.current = false
+      setError('')
+      resume()
+    }, delay)
+  }
   async function flush() {
     const change = draft.current
-    if (!change || sending.current || joining.current) return
+    if (!change || sending.current || joining.current || cooling.current) return
     sending.current = true
     clearTimeout(retry.current)
     try {
@@ -113,7 +124,7 @@ export function useCollaboration(
       if (e instanceof ApiError) {
         if (e.status === 409) setConflict(true)
         setError(e.message)
-        if (e.status === 429) retry.current = window.setTimeout(flush, 15000)
+        if (e.status === 429) backoff(e, flush)
       } else {
         setError('等待同步，网络恢复后自动重试')
         retry.current = window.setTimeout(flush, 5000)
@@ -143,6 +154,7 @@ export function useCollaboration(
           : undefined,
       }
       remember(next)
+      if (cooling.current) return
       setError('')
       clearTimeout(timer.current)
       timer.current = window.setTimeout(
@@ -154,7 +166,8 @@ export function useCollaboration(
   )
 
   async function join(discard = false) {
-    if (!token || !dishes || joining.current || sending.current) return
+    if (!token || !dishes || joining.current || sending.current || cooling.current)
+      return
     joining.current = true
     clearTimeout(retry.current)
     try {
@@ -191,7 +204,9 @@ export function useCollaboration(
           ? '请允许本地存储后再加入饭局'
           : (e as Error).message,
       )
-      if (!(e instanceof ApiError || e instanceof DOMException))
+      if (e instanceof ApiError && e.status === 429)
+        backoff(e, () => join(discard))
+      else if (!(e instanceof ApiError || e instanceof DOMException))
         retry.current = window.setTimeout(() => join(), 5000)
     } finally {
       joining.current = false
@@ -237,6 +252,7 @@ export function useCollaboration(
     saving: !!pending,
     slow,
     error,
+    cooling: cooling.current,
     conflict,
     reconnect,
   }

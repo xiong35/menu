@@ -7,6 +7,34 @@ from server.tables import Streams
 
 
 class StreamTest(unittest.IsolatedAsyncioTestCase):
+    async def test_connection_caps_and_release_even_if_sending_fails(self):
+        streams = Streams()
+        request = SimpleNamespace(client=SimpleNamespace(host="wifi"))
+        scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def fail(message):
+            self.assertEqual(streams.total, 1)
+            raise RuntimeError("connection dropped")
+
+        for total, local in [(80, 80), (400, 1)]:
+            streams.total = total
+            streams.connections = {"wifi": local}
+            sent.clear()
+            await streams.response(request, 1, None)(scope, None, send)
+            self.assertEqual(sent[0]["status"], 429)
+            self.assertEqual(streams.total, total)
+            self.assertEqual(streams.connections["wifi"], local)
+        streams.total = 0
+        streams.connections.clear()
+        with self.assertRaises(RuntimeError):
+            await streams.response(request, 1, None)(scope, None, fail)
+        self.assertEqual(streams.total, 0)
+        self.assertFalse(streams.connections)
+
     async def test_snapshot_is_scoped_and_cleans_up_after_disconnect(self):
         async def connected():
             return False

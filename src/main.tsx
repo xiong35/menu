@@ -395,9 +395,11 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       {live.error ? (
         <>
           {live.error}{' '}
-          <button className="link" onClick={live.reconnect}>
-            {live.conflict ? '读取最新' : '重试'}
-          </button>
+          {!live.cooling && (
+            <button className="link" onClick={live.reconnect}>
+              {live.conflict ? '读取最新' : '重试'}
+            </button>
+          )}
         </>
       ) : (
         <Progress>{mine ? '正在同步' : '正在加入饭局'}</Progress>

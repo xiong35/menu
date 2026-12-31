@@ -218,7 +218,8 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(join("a")["items"],[])
         self.assertEqual(self.c.get("/api/admin/meals/"+str(table["id"])).status_code,401)
 
-    def test_shared_confirmation_guards_edits_and_closure(self):
+    @patch.object(main.limits, "clock", return_value=100)
+    def test_shared_confirmation_guards_edits_and_closure(self, clock):
         self.login()
         path = "/api/tables/demo"
         identity = dict(editor="c"*64)
@@ -241,6 +242,11 @@ class MenuTest(unittest.TestCase):
             return self.c.post("/api/admin/plan/1?"+suffix,json=[dict(id=4,servings=1)])
         self.assertEqual(plan("revision="+str(before["revision"])).status_code,409)
         self.assertEqual(plan("latest_order="+str(after["orders"][0]["id"])).status_code,409)
+        early = edit(2)
+        self.assertEqual(early.status_code, 429)
+        self.assertEqual(early.headers["retry-after"], "3")
+        self.assertEqual(early.json()["retryAfter"], 3)
+        clock.return_value += 3
         self.assertTrue(edit(2).is_success)
         self.assertEqual(len(self.c.get("/api/admin/export").json()["notifications"]),1)
         self.assertTrue(plan("revision="+str(self.c.get(path).json()["revision"])).is_success)
@@ -249,12 +255,123 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(edit(3).status_code,409)
         self.assertEqual(self.c.post(path+"/join",json={"editor":"e"*64}).status_code,409)
         self.assertTrue(self.c.post("/api/admin/meals/1",json=dict(after,opened=True)).is_success)
+        clock.return_value += 3
         self.assertTrue(edit(3).is_success)
 
     def test_login_rate_limit(self):
         for _ in range(8):
             self.login()
         self.assertEqual(self.c.post("/api/login", json={"password": ""}).status_code, 429)
+
+    @patch.object(main.limits, "clock", return_value=100)
+    def test_opening_limits_cover_both_paths_but_not_retries(self, clock):
+        def create(i):
+            return self.c.post("/api/tables" if i % 2 else "/api/orders", json=dict(
+                editor="e"*64, proof=f"{i:064x}", items=[] if i % 2 else [{"id": 1}]))
+        for i in range(3):
+            self.assertEqual(create(i).status_code, 200)
+        self.assertEqual(create(3).headers["retry-after"], "30")
+        self.assertTrue(create(0).json()["duplicate"])
+        self.assertTrue(create(1).json()["duplicate"])
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM meals").fetchone()[0], 4)
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 2)
+        clock.return_value += 30
+        self.assertEqual(create(3).status_code, 200)
+
+    def test_last_seat_is_atomic_and_shared_with_legacy_orders(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        path = "/api/tables/demo"
+        def join(i):
+            return self.c.post(path+"/join", json={"editor": f"{i:064x}", "alias": "豆皮"})
+        self.assertTrue(self.order().is_success)
+        for i in range(28):
+            self.c.cookies.clear()  # Different browsers on one IP.
+            self.assertTrue(join(i).is_success)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            codes = list(pool.map(lambda i: join(i).status_code, (28, 29)))
+        self.assertEqual(sorted(codes), [200, 409])
+        self.assertEqual(self.c.get(path).json()["participants"], 30)
+        self.assertEqual(self.order("2").status_code, 409)
+        self.assertTrue(self.order().json()["duplicate"])
+        self.assertTrue(join(0).is_success)
+
+    @patch.object(main.limits, "clock", return_value=100)
+    def test_selection_rename_and_ready_are_per_member(self, clock):
+        path = "/api/tables/demo"
+        for who in ("a", "b"):
+            self.c.post(path+"/join", json={"editor": who*64, "alias": who})
+        def edit(v, alias, who="a", ready=False):
+            return self.c.post(path+"/selection", json=dict(
+                editor=who*64, version=v, mutation=f"{v:064x}", alias=alias,
+                items=[{"id": 1}], ready=ready))
+        for i in range(10):
+            self.assertTrue(edit(i, str(i)).is_success)
+        self.assertEqual(edit(10, "9").headers["retry-after"], "1")
+        self.assertEqual(edit(9, "9").json()["version"], 10)
+        clock.return_value += 1
+        self.assertEqual(edit(10, "新名字", ready=True).headers["retry-after"], "59")
+        self.assertTrue(edit(10, "9", ready=True).is_success)
+        self.assertEqual(edit(11, "9", ready=True).status_code, 429)
+        self.assertTrue(edit(0, "b", "b", ready=True).is_success)
+        clock.return_value += 59
+        self.assertTrue(edit(11, "新名字", ready=True).is_success)
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 2)
+
+    def test_join_quota_does_not_block_reconnects(self):
+        url = "/api/tables/demo/join"
+        for i in range(10):
+            self.assertTrue(self.c.post(url, json={"editor": f"{i:064x}"}).is_success)
+        self.assertEqual(self.order().status_code, 429)
+        self.assertEqual(self.c.post(url, json={"editor": "f"*64}).status_code, 429)
+        self.assertTrue(self.c.post(url, json={"editor": "0"*64}).is_success)
+
+    def test_bad_invites_do_not_block_valid_ones(self):
+        for i in range(40):
+            self.assertEqual(self.c.get(f"/api/tables/bad{i}").status_code, 404)
+        self.assertEqual(self.c.get("/api/menu?token=bad").status_code, 429)
+        self.assertEqual(self.c.get("/i/bad").status_code, 429)
+        self.assertTrue(self.c.get("/api/menu?token=demo").is_success)
+
+    def test_export_limits_shared_after_auth(self):
+        self.login()
+        for _ in range(3):
+            self.assertTrue(self.c.get("/api/admin/export").is_success)
+        self.assertEqual(self.c.get("/api/admin/export.zip").status_code, 429)
+
+    @patch.object(main.limits, "clock", return_value=100)
+    def test_history_and_generic_api_limits(self, clock):
+        for _ in range(40):
+            self.assertTrue(self.c.post("/api/receipt-meals", json={"tokens":["demo"]}).is_success)
+        limited = self.c.post("/api/receipt-meals", json={"tokens":["demo"]})
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(limited.json()["retryAfter"], 60)
+        self.c.cookies.clear()
+        self.assertTrue(self.c.post("/api/receipt-meals", json={"tokens":["demo"]}).is_success)
+        for _ in range(78):
+            self.assertTrue(self.c.get("/api/session").is_success)
+        blocked = self.c.get("/api/session", headers={"X-Forwarded-For": "10.0.0.1"})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked.headers["retry-after"], "1")
+        clock.return_value += 1
+        self.assertTrue(self.c.get("/api/session").is_success)
+
+    def test_admin_limits_guests_and_images(self):
+        self.login()
+        meal = dict(title="周末聚餐", starts="2027-02-01T12:00", opened=True)
+        url = "/api/admin/meals/0"
+        self.assertEqual(self.c.post(url, json=dict(meal, guests=31)).status_code, 422)
+        self.assertTrue(self.c.post(url, json=dict(meal, guests=30)).is_success)
+        with patch.object(storage, "ticket", return_value={}) as ticket:
+            for _ in range(30):
+                self.assertTrue(self.c.post("/api/admin/ticket").is_success)
+            self.assertEqual(self.c.post("/api/admin/ticket").status_code, 429)
+            self.assertEqual(ticket.call_count, 30)
+        with patch.object(storage, "finish", return_value={}) as finish:
+            self.assertTrue(self.c.post("/api/admin/images/test", content=b"test").is_success)
+            self.assertEqual(finish.call_count, 1)
 
     def data(self):
         return self.c.get("/api/admin/data").json()

@@ -898,7 +898,7 @@ function Kitchen({ say }: { say: Message }) {
                   <input
                     type="number"
                     min={1}
-                    max={99}
+                    max={30}
                     required={!party.id || !!m?.guests}
                     value={party.guests || ''}
                     onChange={(e) =>

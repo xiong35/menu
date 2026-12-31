@@ -11,7 +11,7 @@ import sqlite3
 import ssl
 import threading
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from contextlib import contextmanager, asynccontextmanager, ExitStack
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -28,6 +28,7 @@ from . import guest_payload, pantry, quotes, storage, tables
 from .bundle import download_archive
 from .operations import Operations, local_control
 from .paths import ROOT
+from .rate_limits import Limits, RateLimited
 from .seed import seed
 
 PASSWORD = os.getenv("MENU_PASSWORD", "")
@@ -39,8 +40,7 @@ CDN_SWITCH = Path("/etc/menu/cdn.enabled")
 COOKIE = "menu_demo" if DEMO else "__Host-menu"
 # Vite emits content-hashed files. Never apply this policy to HTML or API responses.
 VERSIONED_ASSET = re.compile(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|ico)")
-limits = defaultdict(deque)
-limit_lock = threading.Lock()
+limits = Limits()
 
 
 def check(ok, message, status=400):
@@ -183,12 +183,18 @@ streams = tables.Streams()
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@app.exception_handler(RateLimited)
+async def rate_limited(request: Request, error: RateLimited):
+    return error.response()
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
     if DEMO and request.url.hostname not in ("localhost", "127.0.0.1", "testserver"):
         return Response(status_code=403)
     ops = request.app.state.ops
-    if not ops.allowed(request.client.host if request.client else ""):
+    ip = request.state.ip = request.client.host if request.client else ""
+    if not ops.allowed(ip):
         message = "菜单维护中，请稍后再来。" if ops.mode == "maintenance" else "菜单已下线。"
         headers = {"Cache-Control": "no-store"}
         if request.url.path.startswith("/api/"):
@@ -213,7 +219,25 @@ async def protect(request: Request, call_next):
         size = request.headers.get("content-length", "0")
         if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > cap:
             return Response(status_code=413)
-    resp = await call_next(request)
+    path = request.url.path
+    visitor_cookie = "menu_visit" if DEMO else "__Host-menu-visit"
+    new_visitor = False
+    if path == "/" or path.startswith("/i/") or (
+        request.method == "POST" and path.startswith(("/api/orders", "/api/tables",
+                                                     "/api/receipt-meals", "/api/visit"))
+    ):
+        visitor = request.cookies.get(visitor_cookie, "")
+        new_visitor = not re.fullmatch("[0-9a-f]{32}", visitor)
+        request.state.visitor = secrets.token_hex(16) if new_visitor else visitor
+    try:
+        if path.startswith(("/api/", "/i/")) or path == "/":
+            limits.take(("burst", ip, 120, 1), ("traffic", ip, 400, 10))
+        resp = await call_next(request)
+    except RateLimited as error:
+        resp = error.response()
+    if new_visitor:
+        resp.set_cookie(visitor_cookie, request.state.visitor, max_age=30 * 86400,
+                        secure=not DEMO, httponly=True, samesite="lax")
     if resp.status_code < 300 and hasattr(request.state, "changed_room"):
         streams.wake(request.state.changed_room)
     if (request.method in ("POST", "DELETE") and 200 <= resp.status_code < 300
@@ -228,16 +252,6 @@ async def protect(request: Request, call_next):
     elif resp.status_code in (200, 304) and VERSIONED_ASSET.fullmatch(request.url.path):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
-
-
-def throttle(req, kind, count):
-    now = time.monotonic()
-    with limit_lock:
-        q = limits[(kind, req.client.host)]
-        while q and q[0] <= now - 60:
-            q.popleft()
-        check(len(q) < count, "操作太频繁，请稍后再试", 429)
-        q.append(now)
 
 
 class Model(BaseModel):
@@ -277,7 +291,7 @@ class Dish(Named):
 class Meal(Model):
     title: str = Field(min_length=1, max_length=36)
     starts: str
-    guests: int = Field(ge=0, le=99)
+    guests: int = Field(ge=0, le=tables.MAX_GUESTS)
     opened: bool = True
 
 
@@ -317,26 +331,28 @@ def menu(c, admin=False, urls=True):
     )
 
 
-def meal_by_token(c, token):
+def meal_by_token(c, token, request):
     row = c.execute(
         "SELECT * FROM meals WHERE token=? AND (token!='demo' OR ?)", (token, DEMO)
     ).fetchone()
-    check(row, "邀请不存在，请向主人索取新链接", 404)
+    if not row:
+        limits.take(("bad-invite", request.state.ip, 40, 60), reason="无效邀请过多")
+        raise HTTPException(404, "邀请不存在，请向主人索取新链接")
     return row
 
 
 @app.get("/api/menu")
 def guest_menu(request: Request, token: str = ""):
-    return guest_payload.respond(browse(token), request.headers.get("if-none-match"))
+    return guest_payload.respond(browse(token, request), request.headers.get("if-none-match"))
 
 
-def browse(token: str = ""):
+def browse(token: str, request: Request):
     with db() as c:
+        m = meal_by_token(c, token, request) if token else None
         data = menu(c)
         active_quotes = quotes.list_active(c)
         if not token:
             return dict(**data, quotes=active_quotes, meal=None, counts=[], total=0)
-        m = meal_by_token(c, token)
         table = tables.summary(c, m)
         return dict(**data, quotes=active_quotes, meal=dict(**table["meal"], token=token),
                     counts=table["counts"], total=table["total"])
@@ -365,13 +381,12 @@ def snapshot(dish, pick):
                 ingredients=dish["ingredients"])
 
 
-def validate_order(request: Request, order: Order):
-    throttle(request, "order", 12)
-    check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
+def order_items(c, picks: list[Pick]):
+    check(len({p.id for p in picks}) == len(picks), "同道菜只能选择一次")
+    return [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in picks]
 
 
-def record_order(c, meal_id, order: Order, proof, placed, notify=True):
-    items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
+def record_order(c, meal_id, order: Order, items, proof, placed, notify=True):
     ident = c.execute(
         "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
         (meal_id, proof, order.name, order.note, json.dumps(items), placed),
@@ -394,7 +409,6 @@ def start_meal(order: StartOrder, request: Request):
 
 
 def create_table(order, request, ready):
-    validate_order(request, order)
     # No meal ID exists on a first submission. Serialize retries across all tables
     # and roll back the new meal with its order if any dish fails validation.
     proof = ("direct:" if ready else "table:") + digest(order.proof)
@@ -406,6 +420,8 @@ def create_table(order, request, ready):
         if past:
             return dict(past, duplicate=True)
 
+        items = order_items(c, order.items)
+        limits.opening(request)
         placed = int(time.time())
         local = datetime.fromtimestamp(placed, timezone(timedelta(hours=8)))
         title = f"{local.month}月{local.day}日 {local:%H:%M}"
@@ -413,7 +429,7 @@ def create_table(order, request, ready):
         meal_id = c.execute(
             "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)", (token, title)
         ).lastrowid
-        ident = record_order(c, meal_id, order, proof, placed, notify=ready)
+        ident = record_order(c, meal_id, order, items, proof, placed, notify=ready)
         if order.editor:
             member = tables.join(c, meal_id, digest(order.editor), order.name, ident, ready)
             if not order.name:
@@ -424,10 +440,9 @@ def create_table(order, request, ready):
 
 @app.post("/api/orders/{token}")
 def submit(token: str, order: Order, request: Request):
-    validate_order(request, order)
     proof = digest(order.proof)
     with db(True) as c:
-        meal = meal_by_token(c, token)
+        meal = meal_by_token(c, token, request)
         # A retry of an accepted order still succeeds after the chef closes the table.
         past = c.execute(
             "SELECT id FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
@@ -435,7 +450,10 @@ def submit(token: str, order: Order, request: Request):
         if past:
             return dict(id=past["id"], duplicate=True)
         check(meal["opened"], "这顿饭已经截止点菜", 409)
-        ident = record_order(c, meal["id"], order, proof, int(time.time()))
+        tables.require_seat(c, meal["id"])
+        items = order_items(c, order.items)
+        limits.joining(request)
+        ident = record_order(c, meal["id"], order, items, proof, int(time.time()))
         tables.change(c, request, meal["id"], "selection")
         return dict(id=ident, duplicate=False)
 
@@ -471,7 +489,8 @@ class ReceiptMeals(Model):
 
 
 @app.post("/api/receipt-meals")
-def receipt_meals(history: ReceiptMeals):
+def receipt_meals(history: ReceiptMeals, request: Request):
+    limits.take(("history", request.state.visitor, 40, 60))
     # One read for the local receipt list. Never join a table or return its orders.
     tokens = set(history.tokens)
     placeholders = ",".join("?" for _ in tokens)
@@ -491,27 +510,29 @@ def receipt_meals(history: ReceiptMeals):
 
 
 @app.get("/api/tables/{token}")
-def table_summary(token: str):
+def table_summary(token: str, request: Request):
     with db() as c:
-        return tables.summary(c, meal_by_token(c, token))
+        return tables.summary(c, meal_by_token(c, token, request))
 
 
 @app.get("/api/tables/{token}/events")
 def table_events(token: str, request: Request):
+    limits.take(("connect", request.state.ip, 180, 60))
     with db() as c:
-        room = meal_by_token(c, token)["id"]
-    return streams.response(request, room, lambda: table_summary(token))
+        room = meal_by_token(c, token, request)["id"]
+    return streams.response(request, room, lambda: table_summary(token, request))
 
 
 @app.post("/api/tables/{token}/join")
 def join_table(token: str, request: Request, identity: JoinTable):
     key = digest(identity.editor)
     with db(True) as c:
-        m = meal_by_token(c, token)
+        m = meal_by_token(c, token, request)
         member = tables.editor_row(c, m["id"], key)
         if not member:
             check(m["opened"], "这顿饭已经截止点菜", 409)
-            throttle(request, "join", 60)
+            tables.require_seat(c, m["id"])
+            limits.joining(request)
             member = tables.join(c, m["id"], key, identity.alias)
             tables.change(c, request, m["id"], "joined", actor=member["id"], alias=member["alias"])
         return tables.private(c, member)
@@ -519,11 +540,9 @@ def join_table(token: str, request: Request, identity: JoinTable):
 
 @app.post("/api/tables/{token}/selection")
 def edit_selection(token: str, request: Request, edit: OwnSelection):
-    throttle(request, "selection", 300)
-    check(len({p.id for p in edit.items}) == len(edit.items), "同道菜只能选择一次")
     check(not edit.ready or edit.items, "请先选择一道菜")
     with db(True) as c:
-        m = meal_by_token(c, token)
+        m = meal_by_token(c, token, request)
         room = m["id"]
         member = tables.editor_row(c, room, digest(edit.editor))
         check(member, "请先加入饭局", 403)
@@ -534,7 +553,8 @@ def edit_selection(token: str, request: Request, edit: OwnSelection):
         order_id = member["order_id"]
         previous = by_id(c, "orders", order_id) if order_id else None
         old = {item["id"]: item for item in json.loads(previous["items"])} if previous else {}
-        items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in edit.items]
+        items = order_items(c, edit.items)
+        limits.selection(member, edit)
         added = [item for item in items if item["id"] not in old]
         now = int(time.time())
         if previous:
@@ -585,7 +605,7 @@ class Login(BaseModel):
 
 @app.post("/api/login")
 def login(data: Login, request: Request, response: Response):
-    throttle(request, "login", 8)
+    limits.take(("login", request.state.ip, 8, 60))
     ops = request.app.state.ops
     with ops.auth_lock:
         check(ops.verify(data.password, PASSWORD, DEMO), "密码错误", 401)
@@ -657,14 +677,18 @@ def business_data(c, live=False):
     )
 
 
-@manage.get("/export")
+def limit_export(request: Request):
+    limits.take(("export", request.state.ip, 3, 30), reason="导出太频繁")
+
+
+@manage.get("/export", dependencies=[Depends(limit_export)])
 def export():
     with db() as c:
         data = business_data(c)
     return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="menu.json"'})
 
 
-@manage.get("/export.zip")
+@manage.get("/export.zip", dependencies=[Depends(limit_export)])
 def full_export():
     return download_archive(DATA, business_data)
 
@@ -803,6 +827,7 @@ def save_meal(ident: int, value: Meal, request: Request):
                 "reopened" if value.opened else "closed")
             tables.change(c, request, ident, kind)
         else:
+            limits.take(("admin-open", request.state.ip, 10, 60), reason="开桌太频繁")
             ident = c.execute(
                 "INSERT INTO meals(title,starts,guests,opened,token) VALUES (?,?,?,?,?)",
                 (value.title, value.starts, value.guests, value.opened, secrets.token_urlsafe(24)),
@@ -913,7 +938,8 @@ def toggle(ident: int, index: int):
 
 
 @manage.post("/ticket")
-def sign():
+def sign(request: Request):
+    limits.take(("upload-ticket", request.state.ip, 30, 60))
     return storage.ticket()
 
 
@@ -921,6 +947,7 @@ def sign():
 async def upload(name: str, request: Request):
     from starlette.concurrency import run_in_threadpool
 
+    limits.take(("upload", request.state.ip, 30, 60))
     return await run_in_threadpool(storage.finish, name, DATA / "pictures", await request.body())
 
 
@@ -952,13 +979,15 @@ def page(request: Request):
 
     html = entry.read_text(encoding="utf-8")
     try:
-        data = browse(request.path_params.get("invite", ""))
+        data = browse(request.path_params.get("invite", ""), request)
         html = guest_payload.embed(html, data)
+    except RateLimited:
+        raise
     except (HTTPException, sqlite3.Error, ValueError):
         # Let the usual API path handle expired invitations or transient failures.
         pass
     response = Response(html, media_type="text/html", headers=headers)
-    record_visit(request, response)
+    record_visit(request)
     return response
 
 
@@ -966,17 +995,14 @@ def page(request: Request):
 def visit(request: Request):
     response = Response(status_code=204)
     if os.getenv("MENU_PUBLIC_SNAPSHOT") == "1":
-        record_visit(request, response)
+        record_visit(request)
     return response
 
 
-def record_visit(request: Request, response: Response):
-    cookie = "menu_visit" if DEMO else "__Host-menu-visit"
-    old = request.cookies.get(cookie, "")
+def record_visit(request: Request):
     try:
-        visitor = request.app.state.ops.visit(old)
-        if old != visitor:
-            response.set_cookie(cookie, visitor, max_age=30 * 86400, secure=not DEMO,
-                                httponly=True, samesite="lax")
-    except sqlite3.Error:
+        visitor = request.state.visitor
+        limits.take(("visit", visitor, 1, 5), ("visit-ip", request.state.ip, 150, 60))
+        request.app.state.ops.visit(visitor)
+    except (RateLimited, sqlite3.Error):
         pass  # Counters should not prevent guests opening the menu.

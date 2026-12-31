@@ -6,9 +6,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Optional
 
+from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from .rate_limits import RateLimited
+
+MAX_GUESTS = 30
 PREFIX_FILE = Path(__file__).with_name("alias-prefixes.json")
 
 
@@ -63,6 +67,16 @@ def editor_row(c, meal, key):
     return c.execute("SELECT * FROM participants WHERE meal=? AND editor=?", (meal, key)).fetchone()
 
 
+def require_seat(c, meal):
+    # Under BEGIN IMMEDIATE, count empty seats claimed by editors and legacy orders once.
+    seats = c.execute("""SELECT
+        (SELECT count(*) FROM participants WHERE meal=?) +
+        (SELECT count(*) FROM orders o WHERE meal=? AND NOT EXISTS
+            (SELECT 1 FROM participants p WHERE p.order_id=o.id))""", (meal, meal)).fetchone()[0]
+    if seats >= MAX_GUESTS:
+        raise HTTPException(409, f"这桌已满 {MAX_GUESTS} 人，请另开一桌")
+
+
 def join(c, meal, key, alias, order_id=None, ready=False):
     if not alias:
         names = {item["name"] for row in c.execute("SELECT data FROM dishes")
@@ -94,17 +108,47 @@ def private(c, member):
                 note=order["note"] if order else "")
 
 
+class TableStream(StreamingResponse):
+    """Count the full ASGI response, including errors before the first frame."""
+
+    def __init__(self, stream, streams, ip):
+        super().__init__(stream, media_type="text/event-stream",
+                         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+        self.streams = streams
+        self.ip = ip
+
+    async def __call__(self, scope, receive, send):
+        streams, ip = self.streams, self.ip
+        count = streams.connections.get(ip, 0)
+        if count >= 80 or streams.total >= 400:
+            return await RateLimited(15, "实时连接较多").response()(scope, receive, send)
+        streams.connections[ip] = count + 1
+        streams.total += 1
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            streams.total -= 1
+            streams.connections[ip] -= 1
+            if not streams.connections[ip]:
+                del streams.connections[ip]
+            await self.body_iterator.aclose()
+
+
 class Streams:
     """One ASGI worker. Wake listeners after commit, never hold a DB connection while waiting."""
 
     def __init__(self):
         self.listeners = defaultdict(set)
+        self.connections = {}
+        self.total = 0
 
     def wake(self, room):
         for event in self.listeners.get(room, ()):
             event.set()
 
     def response(self, request, room, read):
+        ip = request.client.host if request.client else ""
+
         async def stream():
             changed = asyncio.Event()
             self.listeners[room].add(changed)
@@ -129,5 +173,4 @@ class Streams:
                 if not self.listeners[room]:
                     del self.listeners[room]
 
-        return StreamingResponse(stream(), media_type="text/event-stream",
-                                 headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+        return TableStream(stream(), self, ip)

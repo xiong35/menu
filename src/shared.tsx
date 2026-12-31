@@ -97,9 +97,11 @@ export type Dashboard = Catalog & {
 export type Message = (s: string) => void
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  retryAfter: number
+  constructor(status: number, message: string, retryAfter = 15) {
     super(message)
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 export async function api<T>(
@@ -139,6 +141,7 @@ export async function api<T>(
             : r.status === 413
               ? '内容太大，请精简后重试'
               : '操作失败，请稍后重试',
+        Number(data.retryAfter || r.headers.get('Retry-After')) || 15,
       )
     return data
   } catch (e) {

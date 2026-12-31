@@ -48,9 +48,13 @@ class OperationsTest(unittest.TestCase):
     def restart(self):
         return operations.Operations(self.path, main.business_data, "")
 
-    def test_offline_password_and_visits(self):
+    @patch.object(main.limits, "clock", return_value=100)
+    def test_offline_password_and_visits(self, clock):
         self.assertEqual(self.c.get("/").status_code, 200)
         self.c.get("/i/demo")
+        self.assertEqual(self.send("summary")["views"][-1], 1)
+        clock.return_value += 5
+        self.c.get("/")
         self.c.get("/admin")
         self.c.get("/api/menu")
         self.assertEqual(self.send("summary")["views"][-1], 2)
