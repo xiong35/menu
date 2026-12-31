@@ -8,25 +8,26 @@ import {
 import { Panda } from './Art'
 
 const skins = [
-  ['classic', '极简原版'],
   ['draft', '轻细左轴'],
+  ['classic', '极简原版'],
   ['pop', '底部中控'],
 ] as const
+const defaultSkin = skins[0][0]
 type Skin = (typeof skins)[number][0]
 const kitchen = location.pathname === '/admin'
 const key = kitchen ? 'bear-skin-kitchen' : 'bear-skin-menu'
 function parse(value: string | null): Skin {
-  return skins.find(([id]) => id === value)?.[0] ?? 'classic'
+  return skins.find(([id]) => id === value)?.[0] ?? defaultSkin
 }
 function readSkin(): Skin {
   try {
     return parse(localStorage.getItem(key))
   } catch {
-    return 'classic'
+    return defaultSkin
   }
 }
 const Context = createContext<{ skin: Skin; choose: (id: Skin) => void }>({
-  skin: 'classic',
+  skin: defaultSkin,
   choose: () => {},
 })
 export const useSkin = () => useContext(Context).skin

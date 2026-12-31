@@ -191,12 +191,11 @@
 /* Numbered horizontal gallery */
 .featured-block {
   background: #fff;
-  padding: 19px 0 20px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--line);
 }
 .selection-head {
-  padding-inline: 16px;
-  margin-bottom: 14px;
+  padding: 16px;
 }
 .selection-counter,
 .cat-divider span,
@@ -864,11 +863,10 @@
     --head: 105px;
   }
   .featured-block {
-    padding: 24px;
+    padding: 0 24px 24px;
   }
   .selection-head {
-    padding: 0;
-    margin-bottom: 18px;
+    padding: 18px 0;
   }
   .selection-head h2 {
     font-size: 20px;
