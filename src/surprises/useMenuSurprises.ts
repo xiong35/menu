@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react'
+import type { SurpriseKind } from './visit'
 
 const preview = new URLSearchParams(location.search).get('egg')
-const demo = preview === 'doupi' || preview === 'roach' ? preview : null
+const demo: SurpriseKind | null =
+  preview === 'doupi' ||
+  preview === 'doupi-line' ||
+  preview === 'doupi-orb' ||
+  preview === 'roach'
+    ? preview
+    : null
 
 export function useMenuSurprises(enabled: boolean, skin: string) {
   // The photos belong to the page, not to the short-lived visitor animation.
@@ -51,7 +58,7 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
 
     async function play() {
       const chance = Math.random()
-      const kind =
+      const kind: SurpriseKind | null =
         demo ?? (chance < 0.1 ? 'doupi' : chance < 0.35 ? 'roach' : null)
       if (
         !kind ||
@@ -65,22 +72,27 @@ export function useMenuSurprises(enabled: boolean, skin: string) {
       try {
         const { visit } = await import('./visit')
         if (!controller.signal.aborted)
-          await visit(kind, controller.signal, (key, dish) => {
-            if (!pins.isConnected) document.body.append(pins)
-            pins.append(dish)
-            setTossed((previous) => new Set(previous).add(key))
-            const timer = window.setTimeout(() => {
-              restoreTimers.delete(timer)
-              dish.remove()
-              if (!pins.childElementCount) pins.remove()
-              setTossed((previous) => {
-                const next = new Set(previous)
-                next.delete(key)
-                return next
-              })
-            }, 20_000)
-            restoreTimers.add(timer)
-          })
+          await visit(
+            kind,
+            controller.signal,
+            (key, dish) => {
+              if (!pins.isConnected) document.body.append(pins)
+              pins.append(dish)
+              setTossed((previous) => new Set(previous).add(key))
+              const timer = window.setTimeout(() => {
+                restoreTimers.delete(timer)
+                dish.remove()
+                if (!pins.childElementCount) pins.remove()
+                setTossed((previous) => {
+                  const next = new Set(previous)
+                  next.delete(key)
+                  return next
+                })
+              }, 20_000)
+              restoreTimers.add(timer)
+            },
+            skin,
+          )
       } catch {
         // A missing optional asset must not interrupt ordering.
       } finally {
