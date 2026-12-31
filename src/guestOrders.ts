@@ -5,6 +5,7 @@ type Order = { items: Pick[]; name: string; note: string }
 type OrderResult = { id: number; token: string; title: string }
 const historyKey = 'bear-receipts'
 const historyLimit = 80
+const aliasKey = 'bear-guest-alias'
 
 function load<T>(name: string, defaultValue: T): T {
   try {
@@ -21,6 +22,29 @@ function save(name: string, value: unknown) {
   } catch {
     return false
   }
+}
+
+// The nickname follows this browser across invitations. Editor keys stay per table.
+export function guestAlias(dishes: Dish[]) {
+  const saved = load<unknown>(aliasKey, null)
+  if (typeof saved === 'string' && saved.trim() && saved.length <= 24)
+    return saved.trim()
+  const names = new Set<string>()
+  for (const dish of dishes) {
+    if (!dish.active) continue
+    for (const ingredient of dish.ingredients) {
+      const name = ingredient.name.trim()
+      if (name && name.length <= 24) names.add(name)
+    }
+  }
+  const alias = [...names][Math.floor(Math.random() * names.size)] ?? '小葱'
+  rememberGuestAlias(alias)
+  return alias
+}
+
+export function rememberGuestAlias(value: string) {
+  const alias = value.trim()
+  if (alias && alias.length <= 24) save(aliasKey, alias)
 }
 
 export function proof() {

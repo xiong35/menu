@@ -39,6 +39,8 @@ import { Panda, Art } from './Art'
 import { Progress, PageStatus } from './Feedback'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
+  guestAlias,
+  rememberGuestAlias,
   guestCart,
   labels,
   loadReceipts,
@@ -267,6 +269,7 @@ function Menu({ say }: { say: Message }) {
   const [finishing, setFinishing] = useState(false)
   const live = useCollaboration(
     invite,
+    data?.dishes,
     !!data?.meal && tab !== 2,
   )
   const { mine, table, selection: personal, change } = live
@@ -455,7 +458,8 @@ function Menu({ say }: { say: Message }) {
       } catch {
         if (together) throw Error('请先允许浏览器保存本机数据，再邀请朋友')
       }
-      const name = alias?.trim() || ''
+      const name = alias?.trim() || guestAlias(dishes)
+      rememberGuestAlias(name)
       const order = { ...draft, name, note, editor }
       if (together) cartStore.persistProof(draft.proof)
       const result = together
@@ -785,6 +789,7 @@ function Menu({ say }: { say: Message }) {
             <button
               className="basket"
               onClick={() => {
+                setAlias(meal ? undefined : guestAlias(dishes))
                 setCheckout(true)
               }}
             >
@@ -915,6 +920,9 @@ function Menu({ say }: { say: Message }) {
                     if (value && value !== personal?.alias)
                       change({ alias: value })
                     setAlias(undefined)
+                  } else {
+                    if (value) rememberGuestAlias(value)
+                    setAlias(value || guestAlias(dishes))
                   }
                 }}
               />

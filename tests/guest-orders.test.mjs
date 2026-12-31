@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import {
+  guestAlias,
   guestCart,
   loadReceipts,
+  rememberGuestAlias,
   saveReceipts,
   withReceipt,
 } from '../src/guestOrders.ts'
@@ -23,6 +25,24 @@ const items = [
 ]
 const order = { items, name: '', note: '晚一点到' }
 const table = { title: '12月29日 11:30', token: 'table-one' }
+
+test('从上架菜品的有效食材分配一次昵称，换桌、换菜单和手动改名后仍记住', () => {
+  const dishes = [
+    { active: false, ingredients: [{ name: '下架食材' }] },
+    { active: true, ingredients: [{ name: ' ' }, { name: '姜'.repeat(25) }, { name: '土豆' }] },
+  ]
+  assert.equal(guestAlias(dishes), '土豆')
+  assert.equal(guestAlias([]), '土豆')
+  rememberGuestAlias('  豆皮  ')
+  rememberGuestAlias(' ')
+  assert.equal(guestAlias(dishes), '豆皮')
+})
+
+test('菜单无食材时也能分配并记住昵称', () => {
+  const alias = guestAlias([])
+  assert.ok(alias)
+  assert.equal(guestAlias([{ active: true, ingredients: [{ name: '花生' }] }]), alias)
+})
 
 test('首页和不同邀请链接的购物袋独立，兼容已有草稿', () => {
   localStorage.setItem('bear-menu-v1:', JSON.stringify(items))

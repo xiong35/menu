@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError } from './shared'
-import { proof, type Pick } from './guestOrders'
+import { api, ApiError, type Dish } from './shared'
+import { guestAlias, rememberGuestAlias, proof, type Pick } from './guestOrders'
 import { useTableFeed } from './useTableFeed'
 
 type Choices = { alias: string; note: string; items: Pick[]; ready: boolean }
@@ -29,6 +29,7 @@ export function homeEditor(cartProof: string) {
 
 export function useCollaboration(
   token: string,
+  dishes: Dish[] | undefined,
   active: boolean,
 ) {
   const path = 'tables/' + encodeURIComponent(token)
@@ -114,6 +115,7 @@ export function useCollaboration(
     (patch: Partial<Choices>) => {
       const value = latest.current
       if (!value || conflict) return
+      if (patch.alias) rememberGuestAlias(patch.alias)
       const current = draft.current || value
       const next: Pending = {
         version: value.version,
@@ -139,7 +141,7 @@ export function useCollaboration(
   )
 
   async function join(discard = false) {
-    if (!token || joining.current || sending.current) return
+    if (!token || !dishes || joining.current || sending.current) return
     joining.current = true
     clearTimeout(retry.current)
     try {
@@ -149,6 +151,7 @@ export function useCollaboration(
       }
       const server = await api<Mine>(path + '/join', {
         editor: editor.current,
+        alias: guestAlias(dishes),
       })
       accept(server)
       if (!draft.current) {
