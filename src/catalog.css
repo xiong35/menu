@@ -579,8 +579,8 @@
   background: var(--card);
   border-block: 1px solid var(--line);
 }
-.sheet > .order-empty {
-  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+.checkout-body > .order-empty {
+  padding: 16px 0 8px;
 }
 .order-mark {
   display: flex;

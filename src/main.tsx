@@ -52,6 +52,12 @@ import './style.css'
 import './catalog.css'
 import { ThemeAvatar, SkinProvider, useSkin } from './Skin'
 import './skins.css'
+import {
+  useCollaboration,
+  homeEditor,
+  rememberEditor,
+} from './useCollaboration'
+import './table.css'
 
 const GuestCatalog = memo(DishBrowser)
 const Admin = lazy(() =>
@@ -238,17 +244,54 @@ function Menu({ say }: { say: Message }) {
   const [current, setCurrent] = useState<Dish>()
   const [checkout, setCheckout] = useState(false)
   const [draft, setDraft] = useState(cartStore.read)
-  const cart = draft.items
+  function importCart() {
+    if (!invite || !mine || !draft.items.length) return
+    const ids = new Set(cart.map((item) => item.id))
+    change({
+      items: [...cart, ...draft.items.filter((item) => !ids.has(item.id))],
+    })
+    setDraft(cartStore.replace([]))
+  }
   const [removed, setRemoved] = useState<{ pick: Pick; index: number }>()
   const cartTimer = useRef(0)
   useEffect(() => () => clearTimeout(cartTimer.current), [])
   const [orders, setOrders] = useState(loadReceipts)
-  const [name, setName] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState<{ title: string; token: string }>()
   const skin = useSkin()
+  const [rankFilter, setRankFilter] = useState(0)
+  const [opening, setOpening] = useState(false)
+  const [alias, setAlias] = useState<string>()
+  const [finishing, setFinishing] = useState(false)
+  const live = useCollaboration(
+    invite,
+    !!data?.meal && tab !== 2,
+  )
+  const { mine, table, selection: personal, change } = live
+  const cart = invite ? personal?.items || [] : draft.items
+  const synced = !!mine?.ready && !live.saving && !live.conflict
+  useEffect(() => {
+    if (!mine?.order || !data?.meal || live.saving) return
+    const next = withReceipt(
+      loadReceipts(),
+      { id: mine.order, token: invite, title: data.meal.title },
+      { ...mine, name: mine.alias },
+      data.dishes,
+    )
+    setOrders(next)
+    saveReceipts(next)
+  }, [mine])
+  useEffect(() => {
+    if (!finishing) return
+    if (live.error) setFinishing(false)
+    else if (synced) {
+      setFinishing(false)
+      setCheckout(false)
+      say('已点好，还可以继续加菜')
+    }
+  }, [finishing, synced, live.error])
   const tossed = useMenuSurprises(
     ready &&
       tab === 0 &&
@@ -260,10 +303,14 @@ function Menu({ say }: { say: Message }) {
     skin,
   )
   // Keep the catalogue stable while typing in the checkout form.
-  const updateCart = useCallback((next: Pick[]) => {
-    setDraft(cartStore.replace(next))
-    setProblem('')
-  }, [])
+  const updateCart = useCallback(
+    (next: Pick[]) => {
+      if (invite) change({ items: next })
+      else setDraft(cartStore.replace(next))
+      setProblem('')
+    },
+    [change],
+  )
   const selection = useCallback(
     (id: number) => {
       const pick = cart.find((item) => item.id === id)
@@ -271,10 +318,12 @@ function Menu({ say }: { say: Message }) {
     },
     [cart],
   )
-  const canOrder = invite ? !!data?.meal?.opened : !!data
+  const canOrder = invite
+    ? !!(table?.meal ?? data?.meal)?.opened && !!mine
+    : !!data
   const renderAction = useCallback(
     (d: Dish, follow = false) => {
-      if (!canOrder) return null
+      if (!canOrder || live.conflict) return null
       const picked = cart.some((item) => item.id === d.id)
       const label = picked
         ? '已选'
@@ -307,7 +356,7 @@ function Menu({ say }: { say: Message }) {
         </button>
       )
     },
-    [canOrder, cart, updateCart],
+    [canOrder, cart, updateCart, live.conflict],
   )
   function remove(id: number) {
     const index = cart.findIndex((x) => x.id === id)
@@ -332,7 +381,40 @@ function Menu({ say }: { say: Message }) {
       />
     )
 
-  const { meal, counts, total, dishes, categories } = data
+  const { dishes, categories } = data
+  const meal = table ? { ...table.meal, token: invite } : data.meal
+  const counts = table?.counts ?? data.counts
+  const total = table?.participants ?? data.total
+  const visible = counts.filter(
+    (c) =>
+      !rankFilter || cart.some((x) => x.id === c.id) === (rankFilter === 1),
+  )
+  const share = (
+    <button
+      type="button"
+      className="link table-share"
+      onClick={() =>
+        copy(location.origin + '/i/' + invite, () => say('邀请链接已复制'))
+      }
+    >
+      <Link2 size={14} />
+      邀请
+    </button>
+  )
+  const status = invite && (live.error || live.slow || !mine) && (
+    <div className="table-status" role="status">
+      {live.error ? (
+        <>
+          {live.error}{' '}
+          <button className="link" onClick={live.reconnect}>
+            {live.conflict ? '读取最新' : '重试'}
+          </button>
+        </>
+      ) : (
+        <Progress>{mine ? '正在同步' : '正在加入饭局'}</Progress>
+      )}
+    </div>
+  )
   const selected = (id: number) => cart.find((x) => x.id === id)
   const dish = (id: number) => dishes.find((x) => x.id === id)
   const undo = removed && canOrder && (
@@ -352,18 +434,48 @@ function Menu({ say }: { say: Message }) {
       </button>
     </div>
   )
-  async function submit() {
-    if (busy || !canOrder || !cart.length) return
+  async function submit(together = false) {
+    if (busy || !canOrder || (!cart.length && !together)) return
+    if (meal) {
+      if (synced && (!alias?.trim() || alias.trim() === personal?.alias))
+        return setCheckout(false)
+      if (live.error) return
+      setFinishing(true)
+      change({ ready: true, ...(alias?.trim() ? { alias: alias.trim() } : {}) })
+      setAlias(undefined)
+      return
+    }
+    setOpening(together)
     setBusy(true)
     setProblem('')
     try {
-      const order = { ...draft, name, note }
-      const result = await cartStore.submit(api, meal, order)
+      let editor
+      try {
+        editor = homeEditor(draft.proof)
+      } catch {
+        if (together) throw Error('请先允许浏览器保存本机数据，再邀请朋友')
+      }
+      const name = alias?.trim() || ''
+      const order = { ...draft, name, note, editor }
+      if (together) cartStore.persistProof(draft.proof)
+      const result = together
+        ? await api<{ id: number; token: string; title: string }>(
+            'tables',
+            order,
+          )
+        : await cartStore.submit(api, meal, order)
+      if (editor) {
+        try {
+          rememberEditor(result.token, editor)
+        } catch {
+          say('已开桌，浏览器无法保存本机编辑凭据')
+        }
+      }
       const next = withReceipt(orders, result, order, dishes)
       setOrders(next)
       if (!saveReceipts(next)) say('已提交，浏览器不允许保存本机记录')
       updateCart([])
-      setName('')
+      setAlias(undefined)
       setNote('')
       setCheckout(false)
       setSuccess(result)
@@ -380,6 +492,23 @@ function Menu({ say }: { say: Message }) {
     }
   }
 
+  const openTogether = (
+    <button
+      className="soft wide start-table"
+      type="button"
+      disabled={busy}
+      onClick={() => submit(true)}
+    >
+      {busy && opening ? (
+        <Progress>正在开桌</Progress>
+      ) : (
+        <>
+          <Users size={15} />
+          邀请朋友一起点
+        </>
+      )}
+    </button>
+  )
   const mealInfo =
     meal &&
     [
@@ -432,8 +561,8 @@ function Menu({ say }: { say: Message }) {
               <button
                 className="table-tab"
                 aria-label="大家想吃"
-                aria-description={`${total} 份点单`}
-                title={`大家想吃 · ${total} 份点单`}
+                aria-description={`${total} 人参与`}
+                title={`大家想吃 · ${total} 人参与`}
                 aria-pressed={tab === 1}
                 onClick={() => go(1)}
               >
@@ -456,7 +585,9 @@ function Menu({ say }: { say: Message }) {
         </div>
         {tab === 0 && (
           <div className="menu-info menu-quote">
-            <span aria-live="polite">{quote}</span>
+            <span className="quote-slot" aria-live="polite">
+              {quote}
+            </span>
             <button onClick={rollQuote}>换一句</button>
           </div>
         )}
@@ -465,6 +596,7 @@ function Menu({ say }: { say: Message }) {
         <div className="menu-info meal-info">
           <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
           <span>{mealInfo}</span>
+          {meal.opened && share}
         </div>
       )}
 
@@ -473,6 +605,12 @@ function Menu({ say }: { say: Message }) {
         className={'wrap restaurant' + (canOrder && tab !== 2 ? ' open' : '')}
       >
         <main className="guest">
+          {tab !== 2 && !mine && meal?.opened && status}
+          {meal && !meal.opened && live.saving && (
+            <p className="table-status" role="alert">
+              点菜已截止，最后的改动可能未同步，请联系大厨确认。
+            </p>
+          )}
           {tab !== 2 && error && (
             <p role="alert">
               {error}{' '}
@@ -482,6 +620,18 @@ function Menu({ say }: { say: Message }) {
             </p>
           )}
 
+          {tab === 0 &&
+            invite &&
+            canOrder &&
+            !live.conflict &&
+            !!draft.items.length && (
+              <p className="table-status">
+                本机有旧版未提交的选择。{' '}
+                <button className="link" onClick={importCart}>
+                  合并到本桌
+                </button>
+              </p>
+            )}
           {tab === 0 && (
             <GuestCatalog
               tossed={tossed}
@@ -500,18 +650,30 @@ function Menu({ say }: { say: Message }) {
                 <h2>
                   大家想吃{' '}
                   <small>
-                    {partySize(meal.guests)} · {total} 份点单 · {counts.length}{' '}
-                    道菜
+                    {total} 人参与 · {table?.ready ?? data.total} 人点好 ·{' '}
+                    {counts.length} 道菜
                   </small>
                 </h2>
               </div>
               <p className="muted">
                 {meal.opened
-                  ? '按点菜单统计，昵称和留言仅大厨可见。'
+                  ? '昵称对同桌和大厨可见，口味和留言仅大厨可见。'
                   : '点菜已截止，以下是大家选过的菜。'}
               </p>
+              <div className="chips table-filters">
+                {['全部', '我选的', '还没选的'].map((text, i) => (
+                  <button
+                    key={text}
+                    aria-pressed={rankFilter === i}
+                    onClick={() => setRankFilter(i)}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
               <div className="rank-list">
-                {counts.map((c, i) => {
+                {visible.map((c) => {
+                  const i = counts.indexOf(c)
                   const target = dish(c.id)
                   return (
                     <div className="rank-row" key={c.id}>
@@ -528,7 +690,7 @@ function Menu({ say }: { say: Message }) {
                         </span>
                         <span className="rank-copy">
                           <b>{c.name}</b>
-                          <small>{c.count} 份点单</small>
+                          <small>{c.count} 人想吃</small>
                         </span>
                       </button>
                       {target && renderAction(target, true)}
@@ -536,6 +698,9 @@ function Menu({ say }: { say: Message }) {
                   )
                 })}
               </div>
+              {!!counts.length && !visible.length && (
+                <p className="muted">暂无符合条件的菜品</p>
+              )}
               {!counts.length && (
                 <div className="empty">
                   <CookingPot />
@@ -588,8 +753,8 @@ function Menu({ say }: { say: Message }) {
 
         {canOrder && tab !== 2 && (
           <aside className={'dock' + (cart.length ? ' filled' : '')}>
-            {!current && !checkout && undo}
-            <div className="side-cart">
+            {!current && !checkout && (status || undo)}
+            <div className="side-cart" inert={live.conflict}>
               <h2>
                 <ShoppingBag size={19} />
                 我的点菜单 <small>{cart.length} 道</small>
@@ -617,9 +782,18 @@ function Menu({ say }: { say: Message }) {
                 </div>
               ))}
             </div>
-            <button className="basket" onClick={() => setCheckout(true)}>
+            <button
+              className="basket"
+              onClick={() => {
+                setCheckout(true)
+              }}
+            >
               <b aria-live="polite">
-                <SelectionCount count={cart.length} skin={skin} />
+                {synced ? (
+                  <span>已点好 · {cart.length} 道</span>
+                ) : (
+                  <SelectionCount count={cart.length} skin={skin} />
+                )}
               </b>
               <span className="spacer" />
               <span className="checkout-btn">
@@ -657,7 +831,7 @@ function Menu({ say }: { say: Message }) {
         <Customize
           dish={current}
           item={selected(current.id)}
-          enabled={canOrder}
+          enabled={canOrder && !live.conflict}
           close={() => setCurrent(undefined)}
           done={(v) => {
             if (v) {
@@ -674,87 +848,121 @@ function Menu({ say }: { say: Message }) {
       )}
 
       {checkout && !current && (
-        <Sheet title="我的点菜单" busy={busy} close={() => setCheckout(false)}>
+        <Sheet
+          title="我的点菜单"
+          busy={busy || finishing}
+          close={() => setCheckout(false)}
+        >
+          {!!meal && !canOrder && <p className="table-status">已截止点菜</p>}
+          {canOrder && status}
           {undo}
-          {!cart.length ? (
-            <OrderEmpty
-              onBrowse={() => {
-                setCheckout(false)
-                go(0)
-              }}
-            />
-          ) : (
-            <>
-              <div className="body checkout-body">
-                {cart.map((x) => (
-                  <div className="row" key={x.id}>
-                    <button
-                      type="button"
-                      className="editline"
-                      disabled={busy || !dish(x.id)}
-                      onClick={() => setCurrent(dish(x.id))}
-                    >
-                      <div className="mini">
-                        <Art {...dish(x.id)} preview={240} />
-                      </div>
-                      <div>
-                        <b>{dish(x.id)?.name || '该菜已下架，请移除'}</b>
-                        <small>{labels(x).join(' · ') || '默认口味'}</small>
-                      </div>
-                      {dish(x.id) && (
-                        <span className="change-flavor">
-                          <Pencil size={13} />
-                          改口味
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="remove-item"
-                      aria-label={'移除' + dish(x.id)?.name}
-                      onClick={() => remove(x.id)}
-                    >
-                      移除
-                    </button>
+          <div
+            className="body checkout-body"
+            inert={busy || finishing || !canOrder || live.conflict}
+          >
+            {!cart.length && (
+              <OrderEmpty
+                onBrowse={() => {
+                  setCheckout(false)
+                  go(0)
+                }}
+              />
+            )}
+            {cart.map((x) => (
+              <div className="row" key={x.id}>
+                <button
+                  type="button"
+                  className="editline"
+                  disabled={busy || !dish(x.id)}
+                  onClick={() => setCurrent(dish(x.id))}
+                >
+                  <div className="mini">
+                    <Art {...dish(x.id)} preview={240} />
                   </div>
-                ))}
-                <label>
-                  怎么称呼你？ <small>选填</small>
-                  <input
-                    placeholder="你的昵称"
-                    disabled={busy}
-                    maxLength={24}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-                <label>
-                  给大厨留言 <small>选填</small>
-                  <textarea
-                    rows={2}
-                    placeholder="有什么忌口或偏好，告诉大厨吧"
-                    disabled={busy}
-                    maxLength={300}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
-                </label>
-                {!meal && (
-                  <p className="muted">
-                    提交后会为你单独开一桌，时间和人数稍后再定。
-                  </p>
-                )}
-                {problem && <p role="alert">{problem}</p>}
+                  <div>
+                    <b>{dish(x.id)?.name || '该菜已下架，请移除'}</b>
+                    <small>{labels(x).join(' · ') || '默认口味'}</small>
+                  </div>
+                  {dish(x.id) && (
+                    <span className="change-flavor">
+                      <Pencil size={13} />
+                      改口味
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="remove-item"
+                  aria-label={'移除' + dish(x.id)?.name}
+                  onClick={() => remove(x.id)}
+                >
+                  移除
+                </button>
               </div>
-              <footer>
+            ))}
+            <label>
+              我的昵称 <small>同桌和大厨可见</small>
+              <input
+                placeholder="你的昵称"
+                disabled={busy || (!!meal && !personal)}
+                maxLength={24}
+                value={alias ?? personal?.alias ?? ''}
+                onChange={(e) => setAlias(e.target.value)}
+                onBlur={() => {
+                  const value = alias?.trim()
+                  if (meal) {
+                    if (value && value !== personal?.alias)
+                      change({ alias: value })
+                    setAlias(undefined)
+                  }
+                }}
+              />
+            </label>
+            {!!cart.length && (
+              <label>
+                给大厨留言 <small>选填</small>
+                <textarea
+                  rows={2}
+                  placeholder="有什么忌口或偏好，告诉大厨吧"
+                  disabled={busy}
+                  maxLength={300}
+                  value={meal ? personal?.note || '' : note}
+                  onChange={(e) =>
+                    meal
+                      ? change({ note: e.target.value })
+                      : setNote(e.target.value)
+                  }
+                />
+              </label>
+            )}
+            {!meal && !!cart.length && (
+              <p className="muted">
+                提交后会为你单独开一桌，时间和人数稍后再定。
+              </p>
+            )}
+            {problem && <p role="alert">{problem}</p>}
+          </div>
+          {(!meal || !!cart.length) && (
+            <footer className="table-actions">
+              {!meal && openTogether}
+              {!!cart.length && (
                 <button
                   type="button"
                   className="primary wide"
-                  disabled={busy || !canOrder}
-                  onClick={submit}
+                  disabled={busy || !canOrder || finishing || !!live.error}
+                  onClick={() => submit()}
                 >
-                  {busy ? (
+                  {meal && canOrder ? (
+                    finishing ? (
+                      <Progress>正在确认</Progress>
+                    ) : synced &&
+                      (!alias?.trim() || alias.trim() === personal?.alias) ? (
+                      '已点好 · 返回菜单'
+                    ) : (
+                      '我点好了'
+                    )
+                  ) : busy && !opening ? (
                     <Progress>正在提交点菜单</Progress>
                   ) : canOrder ? (
                     `提交给熊猫大厨（${cart.length} 道菜）`
@@ -762,19 +970,22 @@ function Menu({ say }: { say: Message }) {
                     '已截止点菜'
                   )}
                 </button>
-              </footer>
-            </>
+              )}
+            </footer>
           )}
         </Sheet>
       )}
 
       {success && (
-        <Sheet title="点菜成功" close={() => setSuccess(undefined)}>
+        <Sheet
+          title={opening ? '邀请朋友' : '点菜成功'}
+          close={() => setSuccess(undefined)}
+        >
           <div className="empty">
             <span className="panda-frame lg">
               <Panda wink />
             </span>
-            <h2>{meal ? '点菜单已送到厨房' : '已为你开好一桌'}</h2>
+            <h2>{opening ? '已开桌，一起选菜吧' : '已为你开好一桌'}</h2>
             <p>{success.title} · 发邀请链接给朋友，就能一起点菜。</p>
             <InviteActions token={success.token} />
             <button

@@ -1,0 +1,107 @@
+import { useEffect, useRef, useState } from 'react'
+import { apiBase } from './endpoints'
+import { api, type GuestData } from './shared'
+
+export type Table = {
+  revision: number
+  activity: null | {
+    kind:
+      | 'joined'
+      | 'created'
+      | 'selection'
+      | 'updated'
+      | 'ready'
+      | 'closed'
+      | 'reopened'
+    actor?: number
+    alias?: string
+    version?: number
+    added?: number[]
+  }
+  participants: number
+  ready: number
+  counts: GuestData['counts']
+  total: number
+  meal: Omit<NonNullable<GuestData['meal']>, 'token'>
+}
+
+// Each message is a complete public summary, so a reconnect need not replay old notices.
+export function useTableFeed(token: string, onChange: (t: Table) => void) {
+  const notify = useRef(onChange)
+  notify.current = onChange
+  const [latest, setLatest] = useState<{ token: string; table: Table }>()
+  useEffect(() => {
+    if (!token) return
+    let revision = -1
+    let stop = () => {}
+    const path = 'tables/' + encodeURIComponent(token)
+    function connect() {
+      stop()
+      if (document.hidden) return
+      let active = true
+      let polling = false
+      let stream: EventSource | undefined
+      let interval = 0
+      let timer = 0
+      let retry = 0
+      function receive(table: Table) {
+        if (!active || table.revision <= revision) return
+        if (revision >= 0) notify.current(table)
+        revision = table.revision
+        setLatest({ token, table })
+      }
+      async function poll() {
+        if (polling || !active) return
+        polling = true
+        try {
+          receive(await api<Table>(path))
+        } catch {
+          /* retry on the next tick */
+        } finally {
+          polling = false
+        }
+      }
+      function fallback() {
+        if (!active || interval) return
+        void poll()
+        interval = window.setInterval(poll, 3000)
+      }
+      if (typeof EventSource === 'undefined') fallback()
+      else {
+        stream = new EventSource(apiBase + path + '/events', {
+          withCredentials: true,
+        })
+        timer = window.setTimeout(fallback, 4500)
+        stream.onmessage = ({ data }) => {
+          clearTimeout(timer)
+          clearInterval(interval)
+          interval = 0
+          receive(JSON.parse(data))
+        }
+        stream.onerror = () => {
+          fallback()
+          if (stream?.readyState === EventSource.CLOSED) {
+            clearTimeout(retry)
+            retry = window.setTimeout(connect, 15000)
+          }
+        }
+      }
+      stop = () => {
+        active = false
+        stream?.close()
+        clearInterval(interval)
+        clearTimeout(timer)
+        clearTimeout(retry)
+      }
+    }
+    connect()
+    document.addEventListener('visibilitychange', connect)
+    window.addEventListener('online', connect)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', connect)
+      window.removeEventListener('online', connect)
+    }
+  }, [token])
+  return latest?.token === token ? latest.table : undefined
+}

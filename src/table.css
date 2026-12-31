@@ -1,0 +1,64 @@
+.menu-quote .quote-slot {
+  min-width: 0;
+  flex: 1;
+}
+.dock .table-status {
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  margin: 0 auto 5px;
+  max-width: 520px;
+}
+@media (max-width: 1099px) {
+  [data-skin='pop'] .open:has(.catalog) .dock .table-status {
+    margin: 0 12px 48px;
+  }
+}
+.meal-info .table-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  min-height: 30px;
+}
+.table-status {
+  font-size: 12px;
+  padding: 8px 12px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: center;
+  line-height: 1.55;
+}
+.table-status .link {
+  font-size: inherit;
+  margin-left: 4px;
+}
+.table-filters {
+  margin: 10px 0;
+}
+.table-filters button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  border-radius: 4px;
+}
+.table-filters [aria-pressed='true'] {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+[data-skin='pop'] .table-filters button {
+  border-radius: 24px;
+}
+dialog footer.table-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.start-table {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}

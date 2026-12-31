@@ -23,7 +23,7 @@ function save(name: string, value: unknown) {
   }
 }
 
-function proof() {
+export function proof() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
     v.toString(16).padStart(2, '0'),
   ).join('')
@@ -45,6 +45,9 @@ export function guestCart(invite: string) {
         items: load<Pick[]>(key, []),
         proof: load<string>(proofKey, '') || proof(),
       }
+    },
+    persistProof(value: string) {
+      save(proofKey, value)
     },
     replace(items: Pick[]) {
       const draft = { items, proof: proof() }

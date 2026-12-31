@@ -1,0 +1,226 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, ApiError } from './shared'
+import { proof, type Pick } from './guestOrders'
+import { useTableFeed } from './useTableFeed'
+
+type Choices = { alias: string; note: string; items: Pick[]; ready: boolean }
+type Mine = Choices & {
+  id: number
+  order: number | null
+  version: number
+  mutation: string | null
+}
+type Pending = Choices & {
+  version: number
+  mutation: string
+  previous?: string
+}
+const key = (token: string) => 'bear-member:' + token
+export function rememberEditor(token: string, editor: string) {
+  localStorage.setItem(key(token), editor)
+}
+export function homeEditor(cartProof: string) {
+  const saved = localStorage.getItem('bear-opening')
+  if (saved?.startsWith(cartProof + ':')) return saved.slice(65)
+  const editor = proof()
+  localStorage.setItem('bear-opening', cartProof + ':' + editor)
+  return editor
+}
+
+export function useCollaboration(
+  token: string,
+  active: boolean,
+) {
+  const path = 'tables/' + encodeURIComponent(token)
+  const draftKey = key(token) + ':draft'
+  const [mine, setMine] = useState<Mine>()
+  const [pending, setPending] = useState<Pending>()
+  const [error, setError] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const [slow, setSlow] = useState(false)
+  const editor = useRef('')
+  const latest = useRef<Mine | undefined>(undefined)
+  const draft = useRef<Pending | undefined>(undefined)
+  const sending = useRef(false)
+  const timer = useRef(0)
+  const retry = useRef(0)
+  const joining = useRef(false)
+  const table = useTableFeed(active ? token : '', (summary) => {
+    const event = summary.activity
+    if (event?.actor && event.actor === latest.current?.id) {
+      if (
+        (event.version || 0) > latest.current.version &&
+        !sending.current &&
+        !draft.current
+      ) {
+        setConflict(true)
+        setError('另一页面已修改你的点菜单')
+      }
+    }
+  })
+  const opened = table?.meal.opened
+  function remember(value?: Pending) {
+    const before = draft.current
+    draft.current = value
+    setPending(value)
+    try {
+      if (value) localStorage.setItem(draftKey, JSON.stringify(value))
+      else if (
+        JSON.parse(localStorage.getItem(draftKey) || 'null')?.mutation ===
+        before?.mutation
+      )
+        localStorage.removeItem(draftKey)
+    } catch {
+      /* The in-memory draft still retries. */
+    }
+  }
+  function accept(value: Mine) {
+    latest.current = value
+    setMine(value)
+    setError('')
+    setConflict(false)
+  }
+  async function flush() {
+    const change = draft.current
+    if (!change || sending.current || joining.current) return
+    sending.current = true
+    clearTimeout(retry.current)
+    try {
+      const saved = await api<Mine>(path + '/selection', {
+        ...change,
+        editor: editor.current,
+      })
+      accept(saved)
+      const next = draft.current
+      if (next?.mutation === change.mutation) remember()
+      else if (next)
+        remember({ ...next, version: saved.version, previous: undefined })
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 409) setConflict(true)
+        setError(e.message)
+        if (e.status === 429) retry.current = window.setTimeout(flush, 15000)
+      } else {
+        setError('等待同步，网络恢复后自动重试')
+        retry.current = window.setTimeout(flush, 5000)
+      }
+      return
+    } finally {
+      sending.current = false
+    }
+    if (draft.current) void flush()
+  }
+  const change = useCallback(
+    (patch: Partial<Choices>) => {
+      const value = latest.current
+      if (!value || conflict) return
+      const current = draft.current || value
+      const next: Pending = {
+        version: value.version,
+        alias: current.alias,
+        note: current.note,
+        items: current.items,
+        ready: false,
+        ...patch,
+        mutation: proof(),
+        previous: sending.current
+          ? draft.current?.previous || draft.current?.mutation
+          : undefined,
+      }
+      remember(next)
+      setError('')
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(
+        flush,
+        next.ready ? 0 : patch.items ? 120 : 550,
+      )
+    },
+    [conflict, token],
+  )
+
+  async function join(discard = false) {
+    if (!token || joining.current || sending.current) return
+    joining.current = true
+    clearTimeout(retry.current)
+    try {
+      if (!editor.current) {
+        editor.current = localStorage.getItem(key(token)) || proof()
+        rememberEditor(token, editor.current)
+      }
+      const server = await api<Mine>(path + '/join', {
+        editor: editor.current,
+      })
+      accept(server)
+      if (!draft.current) {
+        const saved = localStorage.getItem(draftKey)
+        if (saved) draft.current = JSON.parse(saved)
+      }
+      const local = draft.current
+      if (discard || !local || server.mutation === local.mutation) remember()
+      else if (
+        server.version === local.version ||
+        (server.mutation && server.mutation === local.previous)
+      ) {
+        remember({ ...local, version: server.version, previous: undefined })
+        timer.current = window.setTimeout(flush, 0)
+      } else {
+        remember(local)
+        setConflict(true)
+        setError('另一页面已修改你的点菜单，未覆盖对方的修改')
+      }
+    } catch (e) {
+      setError(
+        e instanceof DOMException
+          ? '请允许本地存储后再加入饭局'
+          : (e as Error).message,
+      )
+      if (!(e instanceof ApiError || e instanceof DOMException))
+        retry.current = window.setTimeout(() => join(), 5000)
+    } finally {
+      joining.current = false
+    }
+  }
+  useEffect(() => {
+    if (!active || !token || opened === false) return
+    if (!latest.current || !draft.current) void join()
+    const online = () => (draft.current ? void flush() : void join())
+    window.addEventListener('online', online)
+    return () => window.removeEventListener('online', online)
+  }, [active, token, opened === false])
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+      clearTimeout(retry.current)
+    },
+    [],
+  )
+  useEffect(() => {
+    if (!pending) {
+      setSlow(false)
+      return
+    }
+    const id = window.setTimeout(() => setSlow(true), 1000)
+    return () => clearTimeout(id)
+  }, [!!pending])
+  function reconnect() {
+    if (conflict) {
+      if (
+        !draft.current ||
+        confirm('读取最新点菜单将放弃本页未同步的修改，继续吗？')
+      )
+        void join(true)
+    } else if (draft.current) void flush()
+    else void join()
+  }
+  return {
+    table,
+    mine,
+    selection: pending || mine,
+    change,
+    saving: !!pending,
+    slow,
+    error,
+    conflict,
+    reconnect,
+  }
+}

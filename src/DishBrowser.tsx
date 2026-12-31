@@ -465,7 +465,7 @@ export function DishBrowser({
         <button
           className="dish-detail"
           aria-label={'查看' + d.name}
-          aria-description={count ? count + ' 份点单' : undefined}
+          aria-description={count ? count + ' 人想吃' : undefined}
           onClick={() => setCurrent(d)}
         />
         <div
