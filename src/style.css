@@ -962,19 +962,6 @@ button:disabled:has(.waiting) {
   border-color: var(--brand);
   color: var(--brand);
 }
-.meal-select {
-  margin: 12px 0;
-}
-.meal-select .meal-switch {
-  justify-content: space-between;
-  font-size: 13px;
-  background: var(--card);
-}
-.meal-switch span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .meal-groups details + details {
   border-top: 1px solid var(--line);
 }
@@ -997,22 +984,6 @@ button:disabled:has(.waiting) {
 }
 .meal-groups small {
   white-space: nowrap;
-}
-.admin .meal-card {
-  padding-block: 10px;
-  margin-block: 12px;
-}
-.meal-card > p {
-  margin-block: 5px 0;
-}
-.meal-card > .chips {
-  margin: 9px 0 2px;
-}
-.meal-card > .chips:empty {
-  display: none;
-}
-.meal-card > .muted {
-  margin-bottom: 2px;
 }
 .settings,
 .settings .tools {

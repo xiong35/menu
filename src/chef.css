@@ -137,7 +137,6 @@
   margin: 4px 0;
   font-size: 13px;
 }
-.meal-card .pill.taste-diff,
 .chef-summary .chips button.pill.taste-diff {
   background: var(--coral-soft);
   color: var(--coral);

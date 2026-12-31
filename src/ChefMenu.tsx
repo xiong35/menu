@@ -547,6 +547,7 @@ function ChefDish({
 
 export function ChefMenu({
   party: m,
+  waiting,
   dash,
   save,
   close,
@@ -557,6 +558,7 @@ export function ChefMenu({
   reload,
 }: {
   party: Party
+  waiting: number
   dash: Dashboard
   save: (url: string, data: Serving[]) => Promise<unknown>
   close: () => void
@@ -657,7 +659,7 @@ export function ChefMenu({
         <div className="wrap line">
           <div className="brand">
             <ThemeAvatar />
-            大厨加菜
+            {m.plan.length ? '调整菜单' : '定菜单'}
           </div>
           <button className="manage-link" onClick={exit}>
             <ArrowLeft size={16} />
@@ -855,6 +857,9 @@ export function ChefMenu({
                   ))}
                 </div>
               </div>
+            )}
+            {waiting > 0 && (
+              <p role="alert">还有 {waiting} 人正在点菜。现在确认会同时截止点菜。</p>
             )}
             <p className="muted">
               确认后按份数生成采购清单，客人的原始点单会保留。

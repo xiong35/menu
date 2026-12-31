@@ -70,46 +70,12 @@ dialog footer.table-actions {
   justify-content: center;
   gap: 6px;
 }
-.table-people {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 12px;
-}
-.table-people small {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  font-size: 11px;
-}
-.table-people small span {
-  flex: none;
-  white-space: nowrap;
-}
-.table-people .done {
-  color: var(--ink);
-  font-weight: 500;
-}
-.meal-card .pill.dish-request {
-  flex-direction: column;
-  align-items: flex-start;
-  max-width: 100%;
-  gap: 0;
-  white-space: normal;
-}
 .rank-row .dish-diners {
   grid-column: 2 / -1;
   margin-left: var(--name-indent);
   justify-self: start;
 }
-.rank-row .dish-diners,
-.chips .pill.dish-request .dish-diners {
+.rank-row .dish-diners {
   display: block;
   min-width: 0;
   max-width: 100%;

@@ -1,0 +1,194 @@
+.admin-shell .top > .wrap {
+  max-width: 860px;
+}
+.kitchen-settings.icon:not([aria-pressed='true']) {
+  border-color: transparent;
+  background: transparent;
+}
+.admin .kitchen-steps {
+  max-width: none;
+  gap: 0;
+}
+.kitchen-steps button {
+  min-height: 38px;
+  font-size: 13px;
+  border-bottom-width: 2px;
+}
+.kitchen-steps [aria-pressed='true'] {
+  font-weight: 650;
+}
+.table-heading.panel,
+.table-work.panel {
+  --inset: clamp(12px, 3.6vw, 20px);
+  padding: 12px var(--inset);
+  margin-block: 0 6px;
+  overflow-wrap: anywhere;
+}
+.table-heading h2 {
+  flex: 1;
+  min-width: 0;
+}
+.table-heading h2 small {
+  font: 12px var(--mono);
+  white-space: nowrap;
+}
+.table-heading .link {
+  flex: none;
+  padding-inline: 3px;
+}
+.table-time {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.table-actions {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.table-heading.panel {
+  padding-bottom: 6px;
+}
+.meal-groups span small {
+  display: block;
+  font-size: 11px;
+}
+.meal-management {
+  display: grid;
+  gap: 10px;
+}
+.delete-meal {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.delete-meal .link {
+  color: var(--coral);
+}
+.new-table {
+  margin-block: 12px;
+}
+.order-progress,
+.meal-next {
+  font-size: 13px;
+}
+.order-notice {
+  display: flex;
+  width: 100%;
+  margin: 6px 0 12px;
+  padding: 9px 10px;
+  background: var(--coral-soft);
+  color: var(--coral);
+  font-size: 12px;
+  text-align: left;
+  font-weight: 500;
+  border-radius: 3px;
+}
+.order-notice .grow {
+  overflow-wrap: anywhere;
+}
+.order-views {
+  margin: 6px 0;
+  max-width: 146px;
+  background: var(--biscuit);
+  border-radius: 4px;
+  padding: 2px;
+}
+.order-views button[aria-pressed='true'] {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 3px;
+  font-weight: 600;
+}
+.diner-line {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 13px 0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.diner-line bdi {
+  width: clamp(56px, 22%, 140px);
+  font-weight: 600;
+}
+.diner-line svg {
+  flex: none;
+  color: var(--muted);
+}
+.diner-items {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-weight: 400;
+  font-size: 12px;
+}
+.diner-state {
+  background: var(--biscuit);
+  color: var(--muted);
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.diner-state[data-ready='true'] {
+  color: #276141;
+  background: #eef6ef;
+}
+.diner-line + .diner-line,
+.saved-orders,
+.request-group + .request-group {
+  border-top: 1px solid var(--line);
+}
+.saved-orders summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.request-group {
+  padding-top: 12px;
+  font-size: 13px;
+}
+.request-group small {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.request-group strong {
+  display: block;
+  color: var(--coral);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.meal-next {
+  position: sticky;
+  bottom: 0;
+  margin: 6px calc(-1 * var(--inset)) -12px;
+  padding: 11px var(--inset) max(11px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+.meal-next button {
+  flex: none;
+}
+[data-skin='pop'] :is(.order-views, .order-views button, .diner-state) {
+  border-radius: 24px;
+}
+@media (max-width: 380px) {
+  .admin-shell .top > .line {
+    gap: 5px;
+  }
+  .admin-shell .top .brand {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .diner-line, .meal-next {
+    gap: 5px;
+  }
+}

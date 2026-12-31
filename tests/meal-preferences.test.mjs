@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dinerRows, mealInfo, suggestSplit, portions } from '../src/mealPreferences.ts'
+import { dinerRows, mealInfo, suggestSplit, portions, preferredMeal } from '../src/mealPreferences.ts'
+
+test('kitchen resumes a valid table or picks the nearest reservation even after early cutoff', () => {
+  const now = Date.parse('2030-01-01T09:00Z')
+  const empty = { id: 1, opened: true, starts: '', orders: [], participants: [] }
+  const active = { ...empty, id: 2, orders: [{}] }
+  const early = { ...empty, id: 3, starts: '2030-01-01T18:00', opened: false }
+  const later = { ...empty, id: 4, starts: '2030-01-02T12:00' }
+  const past = { ...early, id: 5, starts: '2030-01-01T14:59' }
+  const meals = [past, later, empty, active, early]
+  assert.equal(preferredMeal(meals, 2, now), active)
+  assert.equal(preferredMeal(meals, 5, now), early)
+  assert.equal(preferredMeal(meals, 0, now + 3 * 3600_000), later)
+  assert.equal(preferredMeal([empty, active], 99, now), active)
+  assert.equal(preferredMeal([past], 0, now), past)
+  assert.equal(preferredMeal([], 0, now), undefined)
+})
 
 test('chef preview joins diners by order ID and keeps saved orders separate from presence', () => {
   const party = { opened: true, orders: [order(1, []), order(2, ['少盐'])] }

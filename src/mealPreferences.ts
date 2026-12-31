@@ -1,5 +1,26 @@
 import type { Dish, Item, Party, Preparation, Serving } from './shared'
 
+// An early cutoff can leave a future meal waiting for prep. Times are China local.
+function startsAt(m: Party) {
+  return Date.parse(m.starts + '+08:00')
+}
+
+export function currentMeal(m: Party, now = Date.now()) {
+  return m.opened || startsAt(m) + 2 * 3600_000 > now
+}
+
+export function preferredMeal(meals: Party[], last: number, now = Date.now()) {
+  const current = meals.filter(m => currentMeal(m, now))
+  const scheduled = current.filter(m => m.starts)
+  scheduled.sort((a, b) => Math.abs(startsAt(a) - now) - Math.abs(startsAt(b) - now))
+  return current.find(m => m.id === last)
+    ?? scheduled[0]
+    ?? current.find(m => m.orders.length || m.participants.length)
+    ?? current[0]
+    ?? meals.find(m => m.id === last)
+    ?? meals[0]
+}
+
 // Presence and saved orders have different lifetimes. Never match by nickname.
 export function dinerRows(party: Party, people: Party['participants']) {
   const orders = new Map(party.orders.map((order) => [order.id, order]))
