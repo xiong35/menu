@@ -116,8 +116,21 @@ export function useGuestMenu(invite: string) {
     }
   }, [invite, data, error])
 
+  // Switch the homepage to the new table without fetching the catalogue again.
+  function enterTable({ token, title }: { token: string; title: string }) {
+    const path = '/i/' + encodeURIComponent(token)
+    try {
+      history.replaceState(null, '', path)
+    } catch {
+      location.replace(path)
+    }
+    const meal = { token, title, starts: '', guests: 0, opened: true }
+    setData((menu) => menu && { ...menu, meal })
+  }
+
   return {
     data,
+    enterTable,
     error,
     retry: () => setError(''),
     quote,

@@ -49,6 +49,7 @@ import {
   savedGuestAlias,
   rememberGuestAlias,
   guestCart,
+  proof,
   labels,
   loadReceipts,
   saveReceipts,
@@ -61,11 +62,7 @@ import './style.css'
 import './catalog.css'
 import { ThemeAvatar, SkinProvider, useSkin } from './Skin'
 import './skins.css'
-import {
-  useCollaboration,
-  homeEditor,
-  rememberEditor,
-} from './useCollaboration'
+import { useCollaboration, homeEditor } from './useCollaboration'
 import './table.css'
 
 const GuestCatalog = memo(DishBrowser)
@@ -80,10 +77,10 @@ const Admin = lazy(() =>
     ),
   })),
 )
-const invite = location.pathname.startsWith('/i/')
+const initialInvite = location.pathname.startsWith('/i/')
   ? location.pathname.slice(3)
   : ''
-const cartStore = guestCart(invite)
+const cartStore = guestCart(initialInvite)
 
 function useMinutesLeft(end?: number | null) {
   const [, tick] = useState(0)
@@ -215,7 +212,9 @@ function SelectionCount({
 
 function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [tab, setTab] = useState(0)
-  const { data, error, retry, quote, rollQuote } = useGuestMenu(invite)
+  const { data, error, retry, quote, rollQuote, enterTable } =
+    useGuestMenu(initialInvite)
+  const invite = data?.meal?.token ?? initialInvite
   useEffect(() => {
     if (published) {
       // A shared homepage response must never carry a visitor cookie.
@@ -254,7 +253,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [success, setSuccess] = useState<{ title: string; token: string }>()
+  const [success, setSuccess] = useState(false)
   const skin = useSkin()
   const [rankFilter, setRankFilter] = useState(0)
   const [opening, setOpening] = useState(false)
@@ -271,7 +270,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
     invite,
     data?.dishes,
     !!data?.meal && tab !== 2,
-    tab !== 0 || !!current || checkout || !!success,
+    tab !== 0 || !!current || checkout || success,
     announce,
   )
   const { mine, table, selection: personal, change } = live
@@ -314,7 +313,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
       else setDraft(cartStore.replace(next))
       setProblem('')
     },
-    [change],
+    [change, invite],
   )
   const selection = useCallback(
     (id: number) => {
@@ -465,6 +464,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
         editor = homeEditor(draft.proof)
       } catch {
         if (together) throw Error('请先允许浏览器保存本机数据，再邀请朋友')
+        editor = proof()
       }
       const name =
         alias?.trim() ||
@@ -479,21 +479,18 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
             order,
           )
         : await cartStore.submit(api, meal, order)
-      if (editor) {
-        try {
-          rememberEditor(result.token, editor)
-        } catch {
-          say('已开桌，浏览器无法保存本机编辑凭据')
-        }
-      }
+      const savedEditor = live.adoptEditor(result.token, editor)
       const next = withReceipt(orders, result, order, dishes)
       setOrders(next)
-      if (!saveReceipts(next)) say('已提交，浏览器不允许保存本机记录')
+      const savedHistory = saveReceipts(next)
+      if (!savedEditor) say('浏览器无法保存身份，刷新后可能无法修改本单')
+      else if (!savedHistory) say('已提交，浏览器不允许保存本机记录')
       updateCart([])
       setAlias(undefined)
       setNote('')
       setCheckout(false)
-      setSuccess(result)
+      enterTable(result)
+      setSuccess(true)
       setRemoved(undefined)
       setSearch('')
       setCat(0)
@@ -975,7 +972,7 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
             )}
             {!meal && !!cart.length && (
               <p className="muted">
-                提交后会为你单独开一桌，时间和人数稍后再定。
+                提交后自动进入新饭局，可继续加菜或邀请朋友。
               </p>
             )}
             {problem && <p role="alert">{problem}</p>}
@@ -1013,23 +1010,31 @@ function Menu({ say, announce }: { say: Message; announce: Announce }) {
         </Sheet>
       )}
 
-      {success && (
+      {success && meal && (
         <Sheet
           title={opening ? '邀请朋友' : '点菜成功'}
-          close={() => setSuccess(undefined)}
+          close={() => setSuccess(false)}
         >
           <div className="empty">
             <span className="panda-frame lg">
               <Panda wink />
             </span>
-            <h2>{opening ? '已开桌，一起选菜吧' : '已为你开好一桌'}</h2>
-            <p>{success.title} · 发邀请链接给朋友，就能一起点菜。</p>
-            <InviteActions token={success.token} say={say} />
+            <h2>已进入新饭局</h2>
+            <p>
+              {meal.title}
+              <br />
+              接下来点的菜，同桌的朋友都能看到。
+            </p>
+            <InviteActions
+              token={invite}
+              say={say}
+              onContinue={() => setSuccess(false)}
+            />
             <button
               type="button"
               className="link"
               onClick={() => {
-                setSuccess(undefined)
+                setSuccess(false)
                 go(2)
               }}
             >

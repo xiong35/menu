@@ -4,7 +4,15 @@ import { api, copy, type Message, type Receipt } from './shared'
 import { groupReceipts } from './guestOrders'
 import './history.css'
 
-export function InviteActions({ token, say }: { token: string; say: Message }) {
+export function InviteActions({
+  token,
+  say,
+  onContinue,
+}: {
+  token: string
+  say: Message
+  onContinue?: () => void
+}) {
   const path = '/i/' + encodeURIComponent(token)
   return (
     <div className="invite-actions">
@@ -16,9 +24,15 @@ export function InviteActions({ token, say }: { token: string; say: Message }) {
       >
         <Link2 size={16} /> 复制邀请链接
       </button>
-      <a className="primary" href={path}>
-        进入饭局 <ArrowRight size={16} />
-      </a>
+      {onContinue ? (
+        <button type="button" className="primary" onClick={onContinue}>
+          去新饭局点菜 <ArrowRight size={16} />
+        </button>
+      ) : (
+        <a className="primary" href={path}>
+          进入饭局 <ArrowRight size={16} />
+        </a>
+      )}
     </div>
   )
 }

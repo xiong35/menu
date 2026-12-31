@@ -24,7 +24,7 @@ type Pending = Choices & {
   previous?: string
 }
 const key = (token: string) => 'bear-member:' + token
-export function rememberEditor(token: string, editor: string) {
+function rememberEditor(token: string, editor: string) {
   localStorage.setItem(key(token), editor)
 }
 export function homeEditor(cartProof: string) {
@@ -59,6 +59,16 @@ export function useCollaboration(
   const cooling = useRef(false)
   const joining = useRef(false)
   const lastSeen = useRef(0)
+  // Reuse the creator's identity even when this browser cannot persist it.
+  function adoptEditor(newToken: string, credential: string) {
+    editor.current = credential
+    try {
+      rememberEditor(newToken, credential)
+      return true
+    } catch {
+      return false
+    }
+  }
   useEffect(() => {
     if (muted || !active) announce(null)
   }, [muted, active, announce])
@@ -231,8 +241,12 @@ export function useCollaboration(
       lastSeen.current = Date.now()
       accept(server)
       if (!draft.current) {
-        const saved = localStorage.getItem(draftKey)
-        if (saved) draft.current = JSON.parse(saved)
+        try {
+          const saved = localStorage.getItem(draftKey)
+          if (saved) draft.current = JSON.parse(saved)
+        } catch {
+          // Keep the server selection if this device has no readable draft.
+        }
       }
       const local = draft.current
       if (discard || !local || server.mutation === local.mutation) remember()
@@ -322,6 +336,7 @@ export function useCollaboration(
     removed,
     table,
     mine,
+    adoptEditor,
     selection: pending || mine,
     stomp,
     change,
