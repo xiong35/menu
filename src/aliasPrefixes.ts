@@ -6,7 +6,7 @@ export async function loadAliasPrefixes(): Promise<string[]> {
   let timer: number | undefined
   try {
     return await Promise.race([
-      import('../server/alias-prefixes.json').then((module) => module.default),
+      import('./alias-prefixes.json').then((module) => module.default),
       new Promise<string[]>((resolve) => {
         timer = window.setTimeout(() => resolve(fallback), 1800)
       }),

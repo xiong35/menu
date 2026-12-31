@@ -29,7 +29,7 @@ const items = [
 ]
 const order = { items, name: '', note: '晚一点到' }
 const table = { title: '12月29日 11:30', token: 'table-one' }
-const prefixes = JSON.parse(readFileSync(new URL('../server/alias-prefixes.json', import.meta.url), 'utf8'))
+const prefixes = JSON.parse(readFileSync(new URL('../src/alias-prefixes.json', import.meta.url), 'utf8'))
 
 test('按邀请链接归并同桌记录，保留顺序，不合并同名饭局或无链接记录', () => {
   const records = ['a', 'b', 'a', undefined, undefined].map((invite, id) => ({

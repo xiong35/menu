@@ -3,17 +3,17 @@ import asyncio
 import json
 import secrets
 from collections import defaultdict
-from pathlib import Path
 from typing import Optional
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from .paths import ROOT
 from .rate_limits import RateLimited
 
 MAX_GUESTS = 30
-PREFIX_FILE = Path(__file__).with_name("alias-prefixes.json")
+PREFIX_FILE = ROOT / "src" / "alias-prefixes.json"
 
 
 def migrate(c):
