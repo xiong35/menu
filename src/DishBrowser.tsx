@@ -190,9 +190,9 @@ function CategoryLinks({
 }) {
   const skin = useSkin()
   const grid = skin === 'pop'
-  const [visible, setVisible] = useState(0)
+  const first = groups.find((group) => group.items.length)?.id
+  const [visible, setVisible] = useState(first)
   const target = useRef<number | null>(null)
-  const total = groups.reduce((sum, group) => sum + group.items.length, 0)
   const active = grid ? cat : visible
 
   useEffect(() => {
@@ -208,7 +208,7 @@ function CategoryLinks({
       const atEnd =
         window.scrollY + window.innerHeight >=
         document.documentElement.scrollHeight - 1
-      let id = 0
+      let id = first
       if (window.scrollY > 0) {
         for (const section of sections) {
           const y = section.getBoundingClientRect().top
@@ -230,7 +230,7 @@ function CategoryLinks({
       window.removeEventListener('scroll', sync)
       window.removeEventListener('resize', sync)
     }
-  }, [catalog, groups, skin, grid])
+  }, [catalog, groups, skin, grid, first])
 
   useEffect(() => {
     const nav = catalog.current?.querySelector<HTMLElement>('.index-rail')
@@ -253,11 +253,6 @@ function CategoryLinks({
 
   function jump(id: number) {
     if (grid) return choose(id)
-    if (!id) {
-      target.current = null
-      setVisible(0)
-      return choose(0)
-    }
     const section = catalog.current?.querySelector<HTMLElement>(
       `[data-category="${id}"]`,
     )
@@ -292,7 +287,7 @@ function CategoryLinks({
         key={c.id}
         className={c.id === recommended.id ? 'recommended-tab' : undefined}
         aria-pressed={c.id === active}
-        disabled={!grid && index > 0 && !count}
+        disabled={!grid && !count}
         onClick={() => jump(c.id)}
       >
         {skin === 'classic' && <span>{padNumber(index)}</span>}
@@ -303,24 +298,14 @@ function CategoryLinks({
       </button>
     )
   }
-  const all = link(
-    { id: 0, name: skin === 'classic' ? '全部菜品' : '全部' },
-    0,
-    total,
-  )
   const categories = groups.map((group, i) =>
     link(group, i + 1, group.items.length),
   )
-  if (!grid)
-    return (
-      <>
-        {all}
-        {categories}
-      </>
-    )
+  if (!grid) return categories
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0)
   return (
     <div className="category-track">
-      {all}
+      {link({ id: 0, name: '全部' }, 0, total)}
       {link(recommended, 1)}
       {categories}
     </div>
